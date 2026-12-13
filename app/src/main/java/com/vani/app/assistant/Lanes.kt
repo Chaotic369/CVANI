@@ -176,10 +176,11 @@ class LaneEngine(
         if (crashedMidRun || s.forceSlowNext) {
             return slow(s.forceSlowReason.ifBlank { "Service restarted during the last run" })
         }
+        // You chose Fast yourself: no test run needed (the safety net still drops to Slow on a miss, and secure screens stay Slow).
+        if (s.mode == "fast") return fast("Pinned Fast by you. Safety net still on")
         val ver = appVersion(a.packageName)
         if (s.hash != a.steps.hashCode()) return slow("Needs a clean run of these steps first")
         if (s.appVersion != ver) return slow("App was updated")
-        if (s.mode == "fast") return fast("Pinned Fast. Safety net still on")
         if (lastWrongAt(a.id) > s.since) return slow("Marked wrong by you")
         if (!Lanes.checked(a)) return slow("Some taps have no expected result to check")
         if (s.streak < s.need) return slow("${s.need - s.streak} more clean runs needed")

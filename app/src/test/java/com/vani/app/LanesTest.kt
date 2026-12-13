@@ -169,11 +169,9 @@ class LanesTest {
         assertFalse(afterEdit.fast)
         assertTrue(afterEdit.reason.contains("clean run", ignoreCase = true))
 
-        // Even when pinned Fast, an edited action must run Slow once to verify.
+        // Pinned Fast is the user's own choice: it applies at once, with no verification run.
         engine.choose(edited, "fast")
-        assertFalse(engine.resolve(edited).fast)
-        runClean(engine, edited, 1)
-        assertTrue("Pinned Fast should apply after verification run", engine.resolve(edited).fast)
+        assertTrue("Pinned Fast should apply without a test run", engine.resolve(edited).fast)
     }
 
     // ---- F19 §3.12 Acceptance Test 3 ----

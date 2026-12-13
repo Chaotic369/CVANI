@@ -102,7 +102,7 @@ data class Prefs(
     /** Local live: Gemini transcribes each command (Hindi / Hinglish safe) and the Gemini brain still does the work. */
     val smartTranscribe: Boolean = true,
     /** Turbo steps: cut the short pauses between action steps and skip waiting for the screen to settle. Faster, but taps can land before a screen is ready. */
-    val turboSteps: Boolean = false,
+    val turboSteps: Boolean = true,
     /** Permanently skip payment/PIN confirmations and auto-enter saved PIN until turned off by the user. */
     val autoPinPay: Boolean = false,
     /** True when an encrypted PIN or password is saved on this device. */
@@ -151,7 +151,7 @@ class SettingsRepo(private val ctx: Context) {
             p[K.gKey] != null, p[K.pKey] != null, p[K.wakeModel] ?: "", p[K.ext] ?: false, p[K.liveModel] ?: DEFAULT_LIVE_MODEL,
             p[K.wakeEngine] ?: "porcupine", p[K.owwThr] ?: 0.5f,
             p[K.oOpacity] ?: 96, p[K.oBg] ?: "#FFFFFF", p[K.oText] ?: 14.5f, p[K.oRadius] ?: 20, p[K.oOrb] ?: 60, p[K.oOutline] ?: false, p[K.voiceOut] ?: "speaker", p[K.autoSave] ?: true, p[K.accent] ?: "#18181B", p[K.oWidth] ?: 180,
-            (p[K.liveEngine]?.let { if (it == "system") "local" else it } ?: "cloud"), p[K.localSpeak] ?: true, p[K.localOffline] ?: false, p[K.localTranscribe] ?: false, p[K.askSend] ?: false, p[K.autoRead] ?: true, p[K.searchBrowser] ?: "chrome", p[K.vaniFirst] ?: false, p[K.smartTranscribe] ?: true, p[K.turbo] ?: false,
+            (p[K.liveEngine]?.let { if (it == "system") "local" else it } ?: "cloud"), p[K.localSpeak] ?: true, p[K.localOffline] ?: false, p[K.localTranscribe] ?: false, p[K.askSend] ?: false, p[K.autoRead] ?: true, p[K.searchBrowser] ?: "chrome", p[K.vaniFirst] ?: false, p[K.smartTranscribe] ?: true, p[K.turbo] ?: true,
             ap, p[K.vaultPw] != null, rules, p[K.widgets] ?: "{}", p[K.instantModel] ?: "live", p[K.liveVoice] ?: "Puck")
     }
     suspend fun edit(f: (MutablePreferences) -> Unit) { ctx.store.edit { f(it) } }
@@ -207,7 +207,7 @@ class SettingsRepo(private val ctx: Context) {
         if (clean.isEmpty()) return userRulesNow()
         var out: List<String> = emptyList()
         edit { p ->
-            val cur = decodeRules(p[K.userRules]).filterNot { it.equals(clean, true) || (!clean.startsWith("WHEN ") && !it.startsWith("WHEN ") && com.vani.app.assistant.RuleGuard.similar(it, clean)) }
+            val cur = decodeRules(p[K.userRules]).filterNot { it.equals(clean, true) || (!clean.startsWith("WHEN ") && !it.startsWith("WHEN ") && !clean.startsWith("ON ") && !it.startsWith("ON ") && com.vani.app.assistant.RuleGuard.similar(it, clean)) }
             out = (cur + clean).takeLast(200)
             p[K.userRules] = AppJson.encodeToString(out)
         }

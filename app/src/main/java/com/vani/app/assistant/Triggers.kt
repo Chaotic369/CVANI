@@ -910,7 +910,7 @@ When you finish a task, say so in one short sentence. If the user says stop or g
                 "value" to "on or off", required = listOf("value")),
             decl("set_auto_pin_pay", "Permanently remembers whether to auto-enter the saved PIN and skip confirmation on payment/UPI/PIN screens until the user changes it. Call with on immediately when the user says they don't want to enter PIN themselves or not to ask again on PIN/pay screens.",
                 "value" to "on or off", required = listOf("value")),
-            decl("remember_rule", "Permanently remembers a user preference, standing rule or instruction across all future sessions until the user asks to change or forget it.",
+            decl("remember_rule", "Permanently remembers a user preference, standing rule or instruction across all future sessions until the user asks to change or forget it. For 'when this pop-up or screen appears, do that' pass rule in the exact form: ON <text seen on screen> => TAP <button label> (also BACK, HOME, WAIT <ms>, SWIPE up). The phone then follows it by itself every time a step is blocked by that screen.",
                 "rule" to "Short clear statement of what the user wants Vani to always do or not do. Include package names if the user means a specific app.",
                 "replaces" to "When the user changes an earlier rule: words from that old rule",
                 "when" to "For 'when I say X do Y': the exact phrase X. The phone then runs steps itself every time",
@@ -1661,7 +1661,8 @@ When you finish a task, say so in one short sentence. If the user says stop or g
                     val def = skills.find(q) ?: throw StepFailure("No saved skill matches \"$q\". Do it step by step, then save_skill.")
                     if (!def.isDefined) throw StepFailure("Skill \"${def.name}\" has no steps yet.")
                     if (com.vani.app.data.Safety.needsPayApproval(def.name, def.steps)) requirePayApproval()
-                    val inputs = parseKv(s("inputs"))
+                    // What the user said fills the one input still empty; {name=value} defaults are applied when the steps run.
+                    val inputs = InputTemplate.fillFromSpoken(def.steps, parseKv(s("inputs")), userNow(), def.name, def.phrases)
                     val missing = InputTemplate.missing(def.steps, inputs)
                     if (missing.isNotEmpty()) throw StepFailure("Skill \"${def.name}\" needs: ${missing.joinToString()}. Ask the user, then pass them as inputs (name=value;name2=value2).")
                     SkillStore.get(app, def.id)?.takeIf { it.grade == SkillGrade.DISABLED }?.let { throw StepFailure(SkillQuality.disabledMessage(def.name, it)) }

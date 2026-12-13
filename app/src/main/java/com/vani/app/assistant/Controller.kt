@@ -128,7 +128,7 @@ class Controller(private val ctx: Context, private val repo: Repo, private val s
         }
     }
 
-    private suspend fun stage(title: String, steps: List<Step>, inputs: Map<String, String>, a: ActionDef?, fromAi: Boolean, launch: Intent? = null, explicit: Boolean = false) {
+    private suspend fun stage(title: String, steps: List<Step>, inputs0: Map<String, String>, a: ActionDef?, fromAi: Boolean, launch: Intent? = null, explicit: Boolean = false) {
         // F14: a disabled skill does not run from a voice command or an external trigger. The Run button in Actions still does.
         if (a != null) SkillStore.get(ctx, a.id)?.takeIf { it.grade == SkillGrade.DISABLED }?.let { m ->
             val msg = "\u201C${a.name}\u201D is disabled (${SkillQuality.label(m)})."
@@ -137,7 +137,9 @@ class Controller(private val ctx: Context, private val repo: Repo, private val s
         val prefs = settings.prefs.first()
         // A send the user clearly asked for goes straight through, unless "Ask before sending" is on.
         val risky = if (prefs.confirmRisky && !(explicit && !prefs.askBeforeSend)) Safety.riskyWords(title, steps) else emptyList()
-        val missing = InputTemplate.variablesIn(steps).filter { inputs[it].isNullOrBlank() }
+        // What the user just said fills the one empty input; {name=value} defaults count as filled.
+        val inputs = InputTemplate.fillFromSpoken(steps, inputs0, _state.value.heard, a?.name ?: title, a?.phrases ?: emptyList())
+        val missing = InputTemplate.missing(steps, inputs)
         // Everything runs directly; only missing inputs wait for the user.
         // Saved actions and AI plans that could pay wait for a tap on Run, unless Auto PIN/Pay is on.
         val pay = (a != null || fromAi) && !prefs.autoPinPay && com.vani.app.data.Safety.needsPayApproval(title, steps)

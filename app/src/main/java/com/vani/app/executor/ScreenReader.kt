@@ -19,6 +19,8 @@ object ScreenIndex {
     @Volatile var last: List<IndexedNode> = emptyList()
     @Volatile var hasWebView: Boolean = false
     @Volatile var hasLoader: Boolean = false
+    /** Told about every screen read (app package + its numbered elements). Vani uses it to learn each app's nodes for the task editor search. */
+    @Volatile var onRead: ((String, List<IndexedNode>) -> Unit)? = null
     fun get(i: Int): IndexedNode? = last.firstOrNull { it.idx == i }
 }
 
@@ -173,6 +175,7 @@ object ScreenReader {
                 }
                 visit(root)
                 ScreenIndex.last = out
+                ScreenIndex.onRead?.let { cb -> val snap = out.toList(); runCatching { cb(pkg, snap) } }
                 ScreenIndex.hasWebView = webFound
                 ScreenIndex.hasLoader = loaderFound
                 val foot = buildString {

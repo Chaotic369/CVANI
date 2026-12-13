@@ -339,8 +339,15 @@ class StepExecutor(
             currentCoroutineContext().ensureActive()
             try { return attemptStep(step, vars, onSetSkipNext, onSetErrorPolicy) } catch (e: ScreenUnreadable) { throw e } catch (e: HandOver) { throw e } catch (e: StepFailure) { last = e.message ?: last; acted = e.acted }
             if (acted) throw StepFailure(last, true)   // the tap/swipe/back already happened: repeating it would double-tap or go back twice
+            // A pop-up or screen the user wrote an "ON <text> => TAP <label>" rule for is dealt with, then the same step runs again at once.
+            if (ScreenReadiness.needsScreen(step.type) && ScreenRules.handle(driver)) {
+                try { return attemptStep(step, vars, onSetSkipNext, onSetErrorPolicy) } catch (e: ScreenUnreadable) { throw e } catch (e: HandOver) { throw e } catch (e: StepFailure) { last = e.message ?: last; acted = e.acted }
+                if (acted) throw StepFailure(last, true)
+            }
             if (attempt < step.retries) driver.settle(400)
         }
+        // Renamed or moved element: use the same one Vani has seen before in this app, and save the repair.
+        if (!last.startsWith("AMBIGUOUS") && !last.startsWith("FAILED")) SelfHeal.heal(driver, step, strict)?.let { return it }
         // Self-healing attempt: if targeting a missing node, search by label across all screen text
         val t = step.target
         val label = t?.text?.takeIf { it.isNotBlank() } ?: t?.contentDesc?.takeIf { it.isNotBlank() }

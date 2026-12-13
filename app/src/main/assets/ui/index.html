@@ -1213,7 +1213,7 @@ const MM=[{id:'gemini-3.5-flash-lite',desc:'Preview sample model'}];
 function mock(m,a){
   const r={boot:()=>({dark:true,flavorAll:true,version:'preview',prefs:{...MP},data:{...MK},perms:[{id:'accessibility',title:'Accessibility service',why:'Performs taps.',group:'core',granted:true},{id:'mic',title:'Microphone',why:'Listen.',group:'core',granted:false},{id:'contacts',title:'Contacts',why:'Shortcuts.',group:'ondemand',granted:false}]}),
    setPref:()=>{MP[a.key]=a.value;return {...MP}},saveKey:()=>{MP.hasGeminiKey=true;return {status:'Preview: key not tested',models:MM}},savePico:()=>{MP.hasPicoKey=true;return {...MP}},localClear:()=>({ready:false,files:[]}),
-   draft:()=>[{type:'LAUNCH',value:a.p,timeoutMs:5000,retries:1}],testStep:()=>'OK (preview)',
+   draft:()=>[{type:'LAUNCH',value:a.p,timeoutMs:5000,retries:1}],testStep:()=>'OK (preview)',appIntents:()=>[{kind:'screen',label:'Compose',detail:'com.example.Compose',value:'shortcut:#Intent;component=com.example/.Compose;end'}],appNodes:()=>[{label:'Send',detail:'com.example:id/send',viewId:'com.example:id/send',text:'Send',contentDesc:'',editable:false}],
    data:()=>({...MK,runs:MK.runs}),installed:()=>[{p:'com.android.chrome',label:'Chrome'},{p:'com.google.android.gm',label:'Gmail'}],icon:()=>'',uiInfo:()=>({source:'browser preview'}),
    chat:()=>({text:'(preview mode — connect the phone app to use Gemini)',proposals:[]}),contacts:()=>({results:[{name:'Rahul',number:'+91 90000 00000'}]}),models:()=>MM,perms:()=>[],prefs:()=>({...MP})}[m];
   return new Promise(res=>setTimeout(()=>res(r?r():null),50));
@@ -1236,8 +1236,9 @@ function setData(d){S.apps=d.apps||[];S.actions=d.actions||[];S.aliases=d.aliase
 async function reload(){try{setData(await native('data'));renderApps();renderHome();loadSkills();try{renderSettings()}catch(e){}}catch(e){fail(e)}}
 
 /* ---------- step helpers ---------- */
-const VAR=/\{([A-Za-z_][A-Za-z0-9_ ]{0,30})\}/g;
+const VAR=/\{([A-Za-z_][A-Za-z0-9_ ]{0,30})(?:=([^{}]*))?\}/g;
 function varsOf(steps){const o=[];steps.forEach(s=>[s.value,s.target&&s.target.text,s.target&&s.target.contentDesc].forEach(t=>{if(t)for(const m of t.matchAll(VAR)){const v=m[1].trim();if(!o.includes(v))o.push(v)}}));return o}
+function defsOf(steps){const o={};steps.forEach(s=>[s.value,s.target&&s.target.text,s.target&&s.target.contentDesc].forEach(t=>{if(t)for(const m of t.matchAll(VAR)){const k=m[1].trim();if(m[2]!=null&&m[2].trim()&&!(k in o))o[k]=m[2].trim()}}));return o}
 function tdesc(t){if(!t)return 'screen';const o=[];if(t.viewId)o.push('id='+t.viewId);if(t.text)o.push('text="'+t.text+'"');if(t.contentDesc)o.push('desc="'+t.contentDesc+'"');if(t.nth)o.push('place='+t.nth);if(t.relX!=null&&t.relY!=null)o.push('pos=('+t.relX.toFixed(2)+','+t.relY.toFixed(2)+')');return o.join(', ')||'screen'}
 function sdesc(s){switch(s.type){case'LAUNCH':return 'Launch '+s.value;case'TAP':return 'Tap '+tdesc(s.target);case'LONG_PRESS':return 'Long-press '+tdesc(s.target);case'HOLD':return 'Hold '+tdesc(s.target);case'SET_TEXT':return 'Type text into '+tdesc(s.target)+' ('+((s.value||'').length)+' chars)';case'ENTER_PIN':return 'Enter saved PIN (offline, encrypted)';case'SCROLL':return 'Scroll '+s.value;case'SWIPE':return 'Swipe '+s.value;case'BACK':return 'Press Back';case'WAIT':return 'Wait '+s.value+' ms';case'WAIT_UNTIL':return 'Wait until "'+s.value+'"';case'SUBMIT':return 'Press Enter / Search';case'OPEN_URL':return 'Open '+s.value;case'WEB_SEARCH':return 'Search the web for "'+s.value+'"';case'GLOBAL':return 'System: '+s.value;case'SYSTEM':return 'Setting: '+s.value}return s.type}
 const LABEL={LAUNCH:'Launch app',TAP:'Tap',LONG_PRESS:'Long-press',HOLD:'Hold',SET_TEXT:'Set text',ENTER_PIN:'Enter saved PIN',SCROLL:'Scroll',SWIPE:'Swipe',BACK:'Back',WAIT:'Wait',WAIT_UNTIL:'Wait until',SUBMIT:'Enter / Search',OPEN_URL:'Open URL',WEB_SEARCH:'Web search',GLOBAL:'System action',SYSTEM:'System setting',IF:'If',ELSE:'Else',END_IF:'End if',LOOP:'Repeat',END_LOOP:'End repeat',END:'End',SET_VAR:'Set variable'};
@@ -1280,7 +1281,7 @@ function pendingCard(p){
    +p.missing.map(v=>'<input class="f" data-in="pin" data-v="'+esc(v)+'" placeholder="'+esc(v)+'" value="'+esc(S.pin[v]||'')+'">').join('')
    +'<div class="row"><button class="btn g sp" data-a="reject">Cancel</button>'+(p.risky.includes('payment')?'':'<button class="chip" data-a="dryRun" '+(ok?'':'disabled')+'>'+ic('spark')+' Dry run</button>')+'<button class="btn sp" id="pRun" data-a="approve" '+(ok?'':'disabled')+'>'+ic('play')+(p.fromAi?' Save macro':' Run')+'</button></div></div>';
 }
-function applyIn(s,inp){const f=t=>t==null?t:t.replace(VAR,(m,k)=>inp[k.trim()]!=null?inp[k.trim()]:m);return {...s,value:f(s.value),target:s.target?{...s.target,text:f(s.target.text),contentDesc:f(s.target.contentDesc)}:s.target}}
+function applyIn(s,inp){const f=t=>t==null?t:t.replace(VAR,(m,k,d)=>inp[k.trim()]?inp[k.trim()]:(d!=null&&d.trim()?d.trim():(inp[k.trim()]!=null?inp[k.trim()]:m)));return {...s,value:f(s.value),target:s.target?{...s.target,text:f(s.target.text),contentDesc:f(s.target.contentDesc)}:s.target}}
 function syncHomeBadge(){
   const b=$('hbadge');if(!b)return;
   const a=S.asst||{};
@@ -1391,10 +1392,10 @@ function openAct(id){
       const isAi=s.type==='AI_STEP';
       return '<div class="row" style="font-size:12px;background:rgba(127,127,127,.09);padding:6px 10px;border-radius:8px"><b style="opacity:.6">'+(i+1)+'.</b><span class="sp" style="overflow-wrap:anywhere">'+esc(sdesc(s))+'</span>'+(isAi?'<span class="chip p" style="font-size:10px">AI</span>':'')+'</div>';
     }).join('')+'</div>'
-   +vars.map((v,i)=>'<input class="f" data-in="rv" data-v="'+esc(v)+'" placeholder="'+esc(v)+'">').join('')
+   +vars.map((v,i)=>'<input class="f" data-in="rv" data-v="'+esc(v)+'" placeholder="'+esc(v)+(defsOf(x.steps)[v]?' (default: '+esc(defsOf(x.steps)[v])+')':' (default: what you say)')+'">').join('')
    +(rw.length?'<div class="amb">⚠ This looks like: '+esc(rw.join(', '))+'. You will be asked to confirm.</div>':'')
    +'<button class="btn d" data-a="delAct" data-id="'+x.id+'">'+ic('trash')+' Delete this action</button>'
-   +'<div class="row"><button class="chip" data-a="dryRunAct" data-id="'+x.id+'">'+ic('spark')+' Test run</button><button class="btn g sp" data-a="editAct" data-id="'+x.id+'">'+ic('edit')+' Edit</button><button class="btn sp" id="sRun" data-a="runAct" data-id="'+x.id+'" '+(vars.length?'disabled':'')+'>'+ic('play')+' Run</button></div>');
+   +'<div class="row"><button class="chip" data-a="dryRunAct" data-id="'+x.id+'">'+ic('spark')+' Test run</button><button class="btn g sp" data-a="editAct" data-id="'+x.id+'">'+ic('edit')+' Edit</button><button class="btn sp" id="sRun" data-a="runAct" data-id="'+x.id+'" '+(vars.some(v=>!defsOf(x.steps)[v])?'disabled':'')+'>'+ic('play')+' Run</button></div>');
   S.armed=false;
   native('lane',{id:x.id}).then(l=>drawLane(x.id,x.name,l)).catch(()=>{});
 }
@@ -1411,8 +1412,9 @@ function runInputs(){const m={};document.querySelectorAll('#shb [data-in=rv]').f
 function renderEditor(){
   const e=ED;if(!e)return;const ap=S.apps.find(a=>a.packageName===e.p);
   openSheet('<div class="row"><h3 class="sp">'+(e.rec?'Review recording':'Action for '+esc(ap?ap.label:e.p))+'</h3><button class="chip" data-a="closeSheet">Close</button></div>'
-   +'<input class="f" data-in="edname" placeholder="Action name, e.g. Message {contact}" value="'+esc(e.name)+'"><div class="mut">Use {name} inside text to ask for a value each run.</div>'
+   +'<input class="f" data-in="edname" placeholder="Action name, e.g. Message {contact}" value="'+esc(e.name)+'"><div class="mut">{name} = what you say or type each run. {name=Raja} = you decide: Raja goes in unless you say something else.</div>'
    +'<input class="f" data-in="edph" placeholder="Spoken / phonetic phrases, comma separated" value="'+esc((e.phrases||[]).join(', '))+'">'
+   +pkPanel(e)
    +((e.adv||e.rec)?e.steps.map(stepCard).join('')
      +'<span class="albl">Add step</span><div class="chips">'+Object.keys(LABEL).map(t=>'<button class="chip" data-a="addStep" data-t="'+t+'">'+LABEL[t]+'</button>').join('')+'</div>'
      +(e.rec?'':'<button class="btn g" data-a="togAdv">Hide steps</button>')
@@ -1420,7 +1422,7 @@ function renderEditor(){
      +'<button class="btn g" data-a="togAdv">'+ic('sliders')+' Edit steps by hand</button>')
    +(e.rec?'':'<span class="albl">What should it do?</span><textarea class="f" data-in="aiq" rows="3" placeholder="e.g. Open the chat with {contact}, type {message}, press Send">'+esc(e.ai||'')+'</textarea><div class="row"><button class="btn sp" data-a="aiDraft">'+ic('spark')+' '+(e.steps.length?'Redo with AI':'Create with AI')+'</button><button class="chip" data-a="edDryRun">'+ic('play')+' Test steps</button></div><div class="mut" id="aiMsg">'+esc(e.aiMsg||'')+'</div>')
       +'<div class="row"><button class="btn g sp" data-a="closeSheet">Discard</button><button class="btn sp" id="edSave" data-a="saveEd">Save</button></div>');
-  edReady();
+  edReady();pkRender();
 }
 function stepCard(s,i){
   const t=s.target||{},tg=['TAP','LONG_PRESS','HOLD','SET_TEXT'].includes(s.type),val=['LAUNCH','SET_TEXT','SCROLL','SWIPE','WAIT','WAIT_UNTIL','OPEN_URL','WEB_SEARCH','GLOBAL','SYSTEM','IF','LOOP','SET_VAR'].includes(s.type);
@@ -1430,7 +1432,34 @@ function stepCard(s,i){
    +(tg?'<input class="f" data-in="stf" data-i="'+i+'" data-f="viewId" placeholder="View id (com.app:id/send)" value="'+esc(t.viewId||'')+'"><input class="f" data-in="stf" data-i="'+i+'" data-f="text" placeholder="Text on element" value="'+esc(t.text||'')+'"><input class="f" data-in="stf" data-i="'+i+'" data-f="contentDesc" placeholder="Content description" value="'+esc(t.contentDesc||'')+'">':'')
    +(val?'<input class="f" data-in="stf" data-i="'+i+'" data-f="value" placeholder="'+vl+'" value="'+esc(s.value||'')+'">':'')
    +'<div class="two"><input class="f" data-in="stf" data-i="'+i+'" data-f="timeoutMs" inputmode="numeric" placeholder="Timeout ms" value="'+s.timeoutMs+'"><input class="f" data-in="stf" data-i="'+i+'" data-f="retries" inputmode="numeric" placeholder="Retries" value="'+s.retries+'"></div>'
-   +'<div class="row"><button class="chip" data-a="stTest" data-i="'+i+'">'+ic('play')+' Test</button><span class="mut sp" id="tr'+i+'"></span></div></div>';
+   +'<div class="row"><button class="chip" data-a="stTest" data-i="'+i+'">'+ic('play')+' Test</button>'+(tg?'<button class="chip" data-a="pkFor" data-i="'+i+'">'+ic('search')+' Find node</button>':'')+'<span class="mut sp" id="tr'+i+'"></span></div></div>';
+}
+/* intent / node search while making a task */
+function pkPanel(e){
+  const m=e.pkm||'intent';
+  return '<span class="albl">Find intent or node</span><div class="row"><button class="chip'+(m==='intent'?' g':'')+'" data-a="pkMode" data-m="intent">Intents</button><button class="chip'+(m==='node'?' g':'')+'" data-a="pkMode" data-m="node">Nodes</button><span class="mut sp" id="pkhint">'+(e.pkTarget!=null?'Picking for step '+(e.pkTarget+1):'Tap one to add it as a step')+'</span></div>'
+   +'<input class="f" data-in="pkq" placeholder="'+(m==='intent'?'Search this app\'s screens and shortcuts':'Search this app\'s buttons, fields and ids')+'" value="'+esc(e.pkq||'')+'">'
+   +'<div id="pkres" style="display:flex;flex-direction:column;gap:4px;max-height:34vh;overflow:auto"></div>';
+}
+async function pkLoad(){
+  const e=ED;if(!e)return;
+  if(!e.pk){e.pk={intent:null,node:null}}
+  const m=e.pkm||'intent';
+  if(e.pk[m]==null){
+    e.pk[m]=[];const box=$('pkres');if(box)box.innerHTML='<div class="mut">Loading…</div>';
+    try{e.pk[m]=await native(m==='intent'?'appIntents':'appNodes',{p:e.p})}catch(err){e.pk[m]=[];toast(err.message||'Could not load')}
+  }
+  pkRender();
+}
+function pkRender(){
+  const e=ED,box=$('pkres');if(!e||!box)return;
+  const m=e.pkm||'intent',all=(e.pk&&e.pk[m])||[];
+  if(!e.pk||e.pk[m]==null){box.innerHTML='<div class="mut">Tap the search box to load this app\'s '+(m==='intent'?'intents':'nodes')+'.</div>';return}
+  const ws=(e.pkq||'').toLowerCase().split(/\s+/).filter(Boolean);
+  const l=all.filter(x=>{const h=((x.label||'')+' '+(x.detail||'')+' '+(x.viewId||'')+' '+(x.text||'')+' '+(x.contentDesc||'')).toLowerCase();return ws.every(w=>h.includes(w))}).slice(0,60);
+  e.pkList=l;
+  box.innerHTML=l.length?l.map((x,i)=>'<button class="pi" data-a="pkUse" data-i="'+i+'"><span class="sp"><b>'+esc(x.label||'(no name)')+'</b><span class="mut" style="display:block;overflow-wrap:anywhere">'+esc(x.detail||'')+'</span></span>'+ic('plus')+'</button>').join('')
+   :'<div class="mut">'+(all.length?'Nothing matches.':(m==='intent'?'This app shows no screens or shortcuts to other apps. Use Record or add steps by hand.':'No nodes yet. Open the app and let Vani read its screen once (or use it in Live mode); they appear here by themselves.'))+'</div>';
 }
 function edReady(){const b=$('edSave');if(b)b.disabled=!(ED.name.trim()&&ED.steps.length)}
 function setStepField(i,f,v){
@@ -1904,7 +1933,7 @@ const ACT={
   editAct(d){const x=S.actions.find(a=>a.id==d.id);if(!x)return;ED={p:x.packageName,id:x.id,name:x.name,steps:JSON.parse(JSON.stringify(x.steps)),phrases:x.phrases||[],rec:false,adv:true};renderEditor()},
   async runAct(d){
     const x=S.actions.find(a=>a.id==d.id),inp=runInputs(),rw=(S.prefs.confirmRisky&&!S.prefs.autoPinPay)?risky(x.name,x.steps):[];
-    if(Object.values(inp).some(v=>!v))return;
+    const dfl=defsOf(x.steps);if(Object.keys(inp).some(k=>!inp[k]&&!dfl[k]))return;
     if(rw.length&&!S.armed){S.armed=true;$('sRun').textContent='Tap again to confirm';return}
     closeSheet();tab('home');native('run',{title:x.name,steps:x.steps,inputs:inp}).catch(fail);
   },
@@ -1915,6 +1944,18 @@ const ACT={
   stDel(d){ED.steps.splice(+d.i,1);renderEditor()},
   async stTest(d){const i=+d.i,o=$('tr'+i);o.textContent='Testing…';try{const r=await native('testStep',{step:cleanSteps([ED.steps[i]])[0]});o.className='mut sp '+(String(r).startsWith('OK')?'ok':'bad');o.textContent=r}catch(e){o.className='mut sp bad';o.textContent=e.message}},
   togAdv(){ED.adv=!ED.adv;renderEditor()},
+  pkMode(d){ED.pkm=d.m;ED.pkTarget=d.m==='node'?ED.pkTarget:null;const y=$('shb').scrollTop;renderEditor();$('shb').scrollTop=y;pkLoad()},
+  pkFor(d){ED.pkm='node';ED.pkTarget=+d.i;const y=$('shb').scrollTop;renderEditor();$('shb').scrollTop=y;pkLoad();const q=document.querySelector('[data-in=pkq]');if(q){q.scrollIntoView({block:'center'});q.focus()}},
+  pkUse(d){
+    const x=(ED.pkList||[])[+d.i];if(!x)return;const m=ED.pkm||'intent';
+    if(m==='intent'){ED.steps.push({type:'LAUNCH',value:x.value,timeoutMs:5000,retries:1});ED.adv=true}
+    else{
+      const t={viewId:x.viewId||null,text:x.text||null,contentDesc:x.contentDesc||null};
+      if(ED.pkTarget!=null&&ED.steps[ED.pkTarget]){ED.steps[ED.pkTarget].target=t;ED.pkTarget=null}
+      else{ED.steps.push(x.editable?{type:'SET_TEXT',target:t,value:'{text}',timeoutMs:5000,retries:1}:{type:'TAP',target:t,timeoutMs:5000,retries:1});ED.adv=true}
+    }
+    const y=$('shb').scrollTop;renderEditor();$('shb').scrollTop=y;toast('Added');pkLoad()
+  },
   async delAct(d){try{await native('deleteAction',{id:+d.id});closeSheet();await reload();toast('Action deleted')}catch(e){fail(e)}},
   async aiDraft(){const m=$('aiMsg');if(!(ED.ai||'').trim()){m.textContent='Describe what it should do first.';return}m.textContent='Thinking…';try{ED.steps=await native('draft',{p:ED.p,text:ED.ai});if(!ED.name.trim())ED.name=ED.ai.trim().replace(/\s+/g,' ').slice(0,40);ED.aiMsg='Done. Check the steps, then Save.';renderEditor()}catch(e){m.textContent=e.message}},
   async saveEd(){const e=ED;if(!e)return;try{await native('saveAction',{action:{id:e.id,packageName:e.p,name:e.name.trim(),steps:cleanSteps(e.steps),phrases:e.phrases||[]}});closeSheet();await reload();toast('Task saved')}catch(err){fail(err)}},
@@ -1995,7 +2036,8 @@ const INP={
   edph(t){ED.phrases=t.value.split(',').map(s=>s.trim()).filter(Boolean)},
   aq(t){S.q=t.value;renderApps();if(S.q.trim()&&!pickList.length&&!pickLoading){pickLoading=true;native('installed').then(l=>{pickList=l;renderApps()}).catch(()=>{}).then(()=>{pickLoading=false})}},
   pin(t){S.pin[t.dataset.v]=t.value;const r=$('pRun');if(r)r.disabled=![...document.querySelectorAll('#dyn [data-in=pin]')].every(i=>i.value.trim())},
-  rv(){const r=$('sRun');if(r)r.disabled=Object.values(runInputs()).some(v=>!v)},
+  rv(){const r=$('sRun');if(!r)return;const x=S.actions.find(a=>String(a.id)===String(r.dataset.id)),d=x?defsOf(x.steps):{},i=runInputs();r.disabled=Object.keys(i).some(k=>!i[k]&&!d[k])},
+  pkq(t){ED.pkq=t.value;pkRender()},
   edname(t){ED.name=t.value;edReady()},aiq(t){ED.ai=t.value},
   stf(t){setStepField(+t.dataset.i,t.dataset.f,t.value)},
   psq(t){renderPick(t.value)},
@@ -2012,6 +2054,7 @@ const INP={
       res.innerHTML=r.results.map(c=>'<button data-a="ctPick" data-n="'+esc(c.name)+'" data-num="'+esc(c.number)+'"><span class="sp" style="min-width:0">'+esc(c.name)+'<span class="mut" style="display:block">'+esc(c.number)+'</span></span>'+ic('plus')+'</button>').join('')||'<div class="mut">No matches.</div>'}catch(e){res.innerHTML='<div class="bad">'+esc(e.message)+'</div>'}},250)}
 };
 function sliderFill(t){const mn=+t.min||0,mx=+t.max||100;t.style.setProperty('--v',(((+t.value)-mn)/((mx-mn)||1)*100)+'%')}
+document.addEventListener('focusin',e=>{if(e.target.dataset&&e.target.dataset.in==='pkq')pkLoad()});
 document.addEventListener('input',e=>{if(e.target.type==='range')sliderFill(e.target);const f=INP[e.target.dataset.in];if(f)f(e.target)});
 document.addEventListener('change',e=>{const t=e.target;if(t.dataset.in==='sil')native('setPref',{key:'silenceSec',value:Math.round(t.value*10)/10}).then(p=>S.prefs=p).catch(fail);if(t.dataset.in==='sens')native('setPref',{key:'wakeSensitivity',value:+t.value}).then(p=>S.prefs=p).catch(fail);if(t.dataset.in==='owwthr')native('setPref',{key:'owwThreshold',value:+t.value}).then(p=>S.prefs=p).catch(fail)});
 document.addEventListener('change',e=>{const k={ovop:'overlayOpacity',ovts:'overlayText',ovcr:'overlayRadius',ovsz:'overlayOrb',ovw:'overlayWidth'}[e.target.dataset.in];if(k)sp(k,+e.target.value)});

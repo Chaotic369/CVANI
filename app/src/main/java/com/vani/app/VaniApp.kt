@@ -35,6 +35,18 @@ class VaniApp : Application() {
     override fun onCreate() {
         super.onCreate()
         runCatching { com.vani.app.data.SpeedLog.attachFile(java.io.File(filesDir, "speed_log.jsonl")) }   // F18
+        com.vani.app.executor.ScreenRules.provider = { settings.userRulesCache }
+        com.vani.app.executor.SelfHeal.known = { pkg -> com.vani.app.assistant.AppCatalog.known(this, pkg) }
+        com.vani.app.executor.SelfHeal.onHealed = { pkg, old, fixed ->   // save the repaired target into every task of that app that used the old one
+            CoroutineScope(Dispatchers.IO).launch {
+                runCatching {
+                    repo.snapshot().second.filter { it.packageName == pkg && it.steps.any { s -> s.target == old } }.forEach { a ->
+                        repo.saveAction(a.copy(steps = a.steps.map { s -> if (s.target == old) s.copy(target = fixed) else s }))
+                    }
+                }
+            }
+        }
+        com.vani.app.executor.ScreenIndex.onRead = { pkg, nodes -> CoroutineScope(Dispatchers.IO).launch { runCatching { com.vani.app.assistant.AppCatalog.learn(this@VaniApp, pkg, nodes) } } }   // node search in the task editor   // "ON <text> => TAP <label>" rules, enforced by the step executor
         CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
                     var wakeStarted = false
                     settings.prefs.collect {
