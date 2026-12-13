@@ -24,9 +24,9 @@ jobs:
           [ -n "$ZIP" ] || { echo "::error::No zip in repo root"; exit 1; }
           OUT="$RUNNER_TEMP/unpacked"
           unzip -q "$ZIP" -d "$OUT"
-          MANIFEST=$(find "$OUT" -path '*/vani/app/src/main/AndroidManifest.xml' | head -n 1)
-          [ -n "$MANIFEST" ] || { echo "::error::This zip has no vani/app/src/main/AndroidManifest.xml"; exit 1; }
-          SRC=${MANIFEST%/vani/app/src/main/AndroidManifest.xml}
+          MANIFEST=$(find "$OUT" -path '*/app/src/main/AndroidManifest.xml' | awk '{print length, $0}' | sort -n | head -n 1 | cut -d' ' -f2-)
+          [ -n "$MANIFEST" ] || { echo "::error::No app/src/main/AndroidManifest.xml in zip"; exit 1; }
+          SRC=${MANIFEST%/app/src/main/AndroidManifest.xml}
           # .github is skipped: the Actions token is not allowed to change workflow files
           find "$SRC" -type d -name .github -prune -exec rm -rf {} +
           cp -a "$SRC"/. ./
@@ -36,4 +36,8 @@ jobs:
           git add -A -f
           git commit -m "Unpack project zip"
           git push
-          gh workflow run build-apk.yml --ref "$GITHUB_REF_NAME"
+          if [ -f .github/workflows/build-apk.yml ]; then
+            gh workflow run build-apk.yml --ref "$GITHUB_REF_NAME"
+          else
+            gh workflow run build.yml --ref "$GITHUB_REF_NAME"
+          fi
