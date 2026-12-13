@@ -220,8 +220,13 @@ class GeminiClient(private val settings: SettingsRepo) {
     }
 
     /** One generateContent step with function calling, used by Local live mode. [contents] is the whole conversation so far. */
-    suspend fun generate(model: String, system: String, contents: List<JsonObject>, tools: JsonArray): GenResult {
+    suspend fun generate(model: String, system: String, contents: List<JsonObject>, tools: JsonArray, boost: Boolean = false): GenResult {
         if (isLive(model)) return retrying { live(key(), model, system, contents, tools) }
+        // Hard steps get more reasoning; if the API refuses the setting the normal low-effort path below still runs.
+        if (boost) Thinking.boosted(model)?.let { cfg ->
+            try { return retrying { generateOnce(model, system, contents, tools, cfg) } }
+            catch (e: GeminiException) { if (!(e.kind == GeminiException.Kind.BAD_REQUEST && Thinking.isThinkingError(e.message))) throw e }
+        }
         // Lowest reasoning effort the model accepts (see Thinking). A 400 about the thinking setting steps down to the next option and is remembered.
         val options = Thinking.options(model)
         var i = Thinking.startIndex(model).coerceIn(0, options.lastIndex)
