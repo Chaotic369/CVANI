@@ -27,7 +27,6 @@ jobs:
           MANIFEST=$(find "$OUT" -path '*/app/src/main/AndroidManifest.xml' | awk '{print length, $0}' | sort -n | head -n 1 | cut -d' ' -f2-)
           [ -n "$MANIFEST" ] || { echo "::error::No app/src/main/AndroidManifest.xml in zip"; exit 1; }
           SRC=${MANIFEST%/app/src/main/AndroidManifest.xml}
-          # .github is skipped: the Actions token is not allowed to change workflow files
           find "$SRC" -type d -name .github -prune -exec rm -rf {} +
           cp -a "$SRC"/. ./
           rm "$ZIP"
@@ -38,6 +37,8 @@ jobs:
           git push
           if [ -f .github/workflows/build-apk.yml ]; then
             gh workflow run build-apk.yml --ref "$GITHUB_REF_NAME"
-          else
+          elif [ -f .github/workflows/build.yml ]; then
             gh workflow run build.yml --ref "$GITHUB_REF_NAME"
+          else
+            echo "Unpacked. No build workflow in repo, add build.yml to build."
           fi
