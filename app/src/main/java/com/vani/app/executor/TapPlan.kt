@@ -49,7 +49,30 @@ object TapPlan {
             val vb = (if (kbTop in 1 until h) minOf(b, kbTop) else b).coerceIn(0, h)
             if (vr > vl && vb > vt) { x = (vl + vr) / 2; y = (vt + vb) / 2 }
         }
+        // A position tap (coordinates from a picture) that lands on nothing pressable but just beside a button / link is moved onto that element.
+        if (root != null && m.how == "position") snapNear(root, x, y, w, h, kbTop)?.let { x = it.first; y = it.second }
         return x.coerceIn(1, (w - 2).coerceAtLeast(1)) to y.coerceIn(1, (h - 2).coerceAtLeast(1))
+    }
+
+    /** Centre of the closest pressable element within ~6% of the screen's short side, only when nothing pressable already lies under (x, y). Null: keep the point. */
+    internal fun snapNear(root: UiNode, x: Int, y: Int, w: Int, h: Int, kbTop: Int): Pair<Int, Int>? {
+        val maxArea = w.toLong() * h * 6 / 10
+        val press = root.walk().filter {
+            it.visible && it.enabled && (it.clickable || it.longClickable || it.checked != null) &&
+                it.bounds.r > it.bounds.l && it.bounds.b > it.bounds.t && it.bounds.area <= maxArea
+        }.toList()
+        if (press.isEmpty() || press.any { inside(it, x, y) }) return null
+        val reach = minOf(w, h) * 6 / 100
+        var best: UiNode? = null; var bestD = Long.MAX_VALUE
+        for (c in press) {
+            val dx = maxOf(c.bounds.l - x, 0, x - c.bounds.r).toLong(); val dy = maxOf(c.bounds.t - y, 0, y - c.bounds.b).toLong()
+            val d = dx * dx + dy * dy
+            if (d < bestD) { bestD = d; best = c }
+        }
+        val b = best ?: return null
+        if (bestD > reach.toLong() * reach) return null
+        val cy = (if (kbTop in 1 until h) minOf(b.bounds.b, kbTop) else b.bounds.b).let { (b.bounds.t + it) / 2 }
+        return b.bounds.cx to cy
     }
 
     private fun sameThing(n: UiNode, names: List<String>, id: String?): Boolean {

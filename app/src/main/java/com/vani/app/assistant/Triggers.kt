@@ -1083,7 +1083,10 @@ When you finish a task, say so in one short sentence. If the user says stop or g
             }
             val aec = runCatching { AcousticEchoCanceler.isAvailable() && AcousticEchoCanceler.create(rec.audioSessionId)?.also { it.setEnabled(true) } != null }.getOrDefault(false)
             runCatching { if (NoiseSuppressor.isAvailable()) NoiseSuppressor.create(rec.audioSessionId)?.setEnabled(true) }
+            onHeadphones = runCatching { AudioRoute.headphones(app) }.getOrDefault(false)
+            echoSafe = aec || onHeadphones
             var loudFrames = 0
+            var voiceFrames = 0
             val chunk = ByteArray(640)   // instant: 20 ms frames, so the transcript starts arriving sooner
             val cap = app.settings.geminiKey()?.takeIf { it.isNotBlank() }?.let { k ->
                 Captioner(http, k) { words -> app.overlay.updateLive("You: " + words.takeLast(110)) }
@@ -1098,9 +1101,12 @@ When you finish a task, say so in one short sentence. If the user says stop or g
                     val lvl = rmsOf(chunk, n)
                     // Barge-in needs 100 ms of steady voice, so a short echo spike does not count.
                     loudFrames = if (lvl > LOUD_MIC) loudFrames + 1 else 0
-                    if (loudFrames >= 5) lastLoudMicAt = System.currentTimeMillis()
-                    // While Vani talks only a loud, close voice goes up (so "stop" still works). Its own echo stays below this and no longer makes Gemini cut the reply.
-                    if (System.currentTimeMillis() < playingUntil && (!aec || System.currentTimeMillis() - lastLoudMicAt > 600L)) continue
+                    if (loudFrames >= 3) lastLoudMicAt = System.currentTimeMillis()
+                    voiceFrames = if (lvl > VOICE_MIC) voiceFrames + 1 else 0
+                    if (voiceFrames >= 2) lastVoiceMicAt = System.currentTimeMillis()
+                    // With an echo canceller or headphones the mic always streams, so speaking over Vani interrupts it at once (Gemini's own turn detection).
+                    // Without them only a loud, close voice goes up while Vani talks, so its own echo does not cut the reply.
+                    if (!echoSafe && System.currentTimeMillis() < playingUntil && System.currentTimeMillis() - lastLoudMicAt > 600L) continue
                     app.overlay.pushLiveLevel(lvl)
                     val b64 = Base64.encodeToString(chunk, 0, n, Base64.NO_WRAP)
                     ws?.send("""{"realtimeInput":{"audio":{"data":"$b64","mimeType":"audio/pcm;rate=16000"}}}""")
@@ -1144,8 +1150,8 @@ When you finish a task, say so in one short sentence. If the user says stop or g
                 var lastWrite = 0L
                 for (c in q) {
                     if (System.currentTimeMillis() - lastWrite > 400L) {   // start of an utterance only: wait for the action chain, then let a little audio pile up so network jitter cannot starve the player
-                        while (chain && System.currentTimeMillis() - chainAt < 1_500L) delay(50)
-                        delay(150)
+                        while (chain && System.currentTimeMillis() - chainAt < 500L) delay(25)
+                        delay(60)
                     }
                     t.write(c, 0, c.size); lastWrite = System.currentTimeMillis(); playingUntil = lastWrite + 1_400L; app.overlay.pushLiveLevel(rmsOf(c, c.size))
                 }
@@ -1156,10 +1162,16 @@ When you finish a task, say so in one short sentence. If the user says stop or g
     /** Audio of the current reply has started: keep playing it to the end even if the transcript gate flips mid-sentence (that made the voice stop and start). */
     @Volatile private var turnAudioOpen = false
     @Volatile private var lastLoudMicAt = 0L
+    /** Last time the mic heard a steady voice (quieter than a shout). Used with the echo canceller to tell the user from Vani's own voice. */
+    @Volatile private var lastVoiceMicAt = 0L
+    /** The phone has an echo canceller, or headphones are on: the mic keeps streaming while Vani talks, so the user can interrupt by just speaking. */
+    @Volatile private var echoSafe = false
+    @Volatile private var onHeadphones = false
     /** Gemini's "interrupted" while Vani is still talking and the mic has heard no loud near-field voice = its own echo; do not cut the reply for it. */
     private fun selfEchoInterrupt(): Boolean {
         val n = System.currentTimeMillis()
-        return n < playingUntil && n - lastLoudMicAt > 600L
+        if (onHeadphones || n >= playingUntil) return false   // no speaker echo possible: the interruption is real
+        return if (echoSafe) n - lastVoiceMicAt > 800L else n - lastLoudMicAt > 600L
     }
 
     /** The user spoke over Vani: drop queued speech immediately. */
@@ -2008,7 +2020,9 @@ When you finish a task, say so in one short sentence. If the user says stop or g
         /** Time until which Vani's own voice is still coming out of the speaker; the microphone is not streamed meanwhile, so the voice is not heard as an interruption. */
         @Volatile private var playingUntil = 0L
         /** Mic level (rmsOf scale 0..1) above which a frame counts as the user's own voice while Vani is speaking. Raise it if Vani still cuts itself, lower it if "stop" is not heard. */
-        private val LOUD_MIC = 0.40f
+        private val LOUD_MIC = 0.25f
+        /** Level of an ordinary speaking voice (rmsOf scale), used only when an echo canceller is on. */
+        private val VOICE_MIC = 0.12f
 
         /**
          * The numbered screen list sent back with every tool result and with every local-mode request.
