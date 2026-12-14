@@ -11,6 +11,36 @@ object RuleGuard {
 
     private fun plain(s: String) = s.lowercase().replace(Regex("[\\p{P}\\s]+"), " ").trim()
 
+    private val SCREEN_RULES = listOf(
+        Regex("""^(?:if|when|whenever) (?:the |a |an )?(.+?) (?:appears|shows up|shows|pops up|comes up|comes)(?: on (?:the )?screen)? ?,? ?(?:then )?(?:(?:tap|click|press|select) (?:on )?(?:the )?(.+?)(?: button)?|(go back|close it|dismiss it))[.!]?${"$"}""", RegexOption.IGNORE_CASE),
+        Regex("""^(?:jab|agar) (.+?) (?:aaye|aae|aye|aa jaye|dikhe) (?:to |toh )?(.+?) (?:(?:par|pe) )?(?:dabao|dabana|tap karo|click karo)[.!]?${"$"}""", RegexOption.IGNORE_CASE),
+    )
+    private val SAY_RULES = listOf(
+        Regex("""^(?:when|whenever|if) i say (.+?) ?,? (?:then )?(?:open|launch) (.+?)[.!]?${"$"}""", RegexOption.IGNORE_CASE),
+        Regex("""^jab (?:main|mai) (.+?) (?:bolu|bolun|boloon|kahu|kahun) (?:to |toh )?(.+?) (?:kholo|khol do)[.!]?${"$"}""", RegexOption.IGNORE_CASE),
+    )
+
+    /** Turns a spoken sentence into the exact form the phone runs by itself (ON ... / WHEN ...), or null when it cannot. */
+    fun compile(rule: String): String? {
+        val r = rule.trim().replace(Regex("\\s+"), " ")
+        for (rx in SCREEN_RULES) {
+            val g = rx.find(r)?.groupValues ?: continue
+            val seen = g[1].replace(Regex("(?i) (?:pop ?up|dialog|message|screen|alert)$"), "").trim()
+            val button = g[2].trim()
+            if (seen.length < 3) return null
+            return if (button.isEmpty() || button.equals("back", true)) "ON $seen => BACK" else "ON $seen => TAP $button"
+        }
+        for (rx in SAY_RULES) {
+            val g = rx.find(r)?.groupValues ?: continue
+            val phrase = g[1].trim()
+            val app = g[2].replace(Regex("[\"\\\\]"), "").trim()
+            // Only a plain "open this app": anything longer stays a text rule for the model.
+            if (!neverOk(phrase) || Regex("(?i)\\b(and|then|instead|in)\\b").containsMatchIn(app)) return null
+            return "WHEN $phrase => " + """[{"tool":"launch_app","args":{"appName":"$app"}}]"""
+        }
+        return null
+    }
+
     /** Steps (a JSON array) of the newest "WHEN phrase => steps" rule whose phrase the user just said. */
     fun trigger(rules: List<String>, said: String): String? {
         val s = " " + plain(said) + " "
@@ -94,10 +124,20 @@ object RuleGuard {
         return false
     }
 
+    private val BRAVE_NO = Regex("(?:never|not|don'?t)\\b[^.]*brave")
+    private val KEYBOARD = Regex("(?:dismiss|close|hide)[^.]*keyboard|keyboard[^.]*(?:dismiss|close|hide)")
+
+    /** True when a rule says to close the keyboard whenever it opens. */
+    fun closeKeyboard(rules: List<String>): Boolean = rules.any {
+        val r = it.lowercase()
+        !r.startsWith("when ") && !r.startsWith("on ") && KEYBOARD.containsMatchIn(r) && !Regex("never|don'?t|do not").containsMatchIn(r)
+    }
+
     /** A package name the user chose for YouTube, [NOT_CHROME], or null when no rule says anything. */
     fun youtubeTarget(rules: List<String>): String? {
         for (r in rules.asReversed().filterNot { it.startsWith("WHEN ") }.map { it.lowercase() }) {
             PKG.findAll(r).map { it.value }.firstOrNull { "youtube" in it }?.let { return it }
+            if ("youtube" in r && "brave" in r && !BRAVE_NO.containsMatchIn(r)) return "com.brave.browser"
             if ("youtube" in r && "chrome" in r && NEG.containsMatchIn(r)) return NOT_CHROME
         }
         return null

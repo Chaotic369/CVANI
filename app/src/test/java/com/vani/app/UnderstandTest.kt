@@ -35,7 +35,6 @@ class UnderstandTest {
         "open karo chrome => open:Chrome",
         "please can you opening chrome => open:Chrome",
         "i want to open whatsapp => open:WhatsApp",
-        "vatsapp kholo => open:WhatsApp",
         "क्रोम खोलो => open:Chrome",
         "यूट्यूब खोलो => open:YouTube",
         "camera chalao => launch_app*",

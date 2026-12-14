@@ -1539,6 +1539,18 @@ Tools: switch_mode(mode), vani_settings(action,key,value), window_manage(action,
 
         val norm = rescueFastCommand(normalizeCmd(text))
         heard = norm
+        // "When I say X" rules run on the phone in Local mode too.
+        val ruled = if (Regex("^(forget|remember|when|whenever|if|jab|agar) ").containsMatchIn(norm)) null else RuleGuard.trigger(app.settings.userRulesCache, norm)
+        if (ruled != null) {
+            val steps = runCatching { kotlinx.serialization.json.Json.parseToJsonElement(ruled) as kotlinx.serialization.json.JsonArray }.getOrNull()
+            steps?.forEach { step ->
+                val o = step as? kotlinx.serialization.json.JsonObject ?: return@forEach
+                val tool = (o["tool"] as? kotlinx.serialization.json.JsonPrimitive)?.content ?: return@forEach
+                live.runLocalTool(tool, o["args"] as? kotlinx.serialization.json.JsonObject ?: kotlinx.serialization.json.JsonObject(emptyMap()))
+            }
+            heard = ""
+            return
+        }
         RuleGuard.quietRequest(norm, lastDone)?.let { rule ->
             app.settings.addUserRule(rule)
             heard = ""

@@ -34,7 +34,8 @@ import kotlin.coroutines.resume
 
 /** Opens URLs and web searches straight through Intents, skipping the browser's address bar entirely. */
 object IntentBypass {
-    private fun normalize(url: String) = url.trim().let { if (it.startsWith("http://") || it.startsWith("https://")) it else "https://$it" }
+    private val DIRECT = Regex("(?i)^(https?|mailto|tel|sms|smsto|geo):.*", RegexOption.DOT_MATCHES_ALL)
+    private fun normalize(url: String) = url.trim().let { if (DIRECT.matches(it)) it else "https://$it" }
 
     fun openUrl(ctx: Context, url: String, preferredPackage: String? = null): Boolean {
         val target = normalize(url)
@@ -42,7 +43,8 @@ object IntentBypass {
         val asked = ruled ?: preferredPackage?.takeIf { it.isNotBlank() }
         val pkg = asked ?: taughtAppFor(ctx, target)
         return try {
-            val i = Intent(Intent.ACTION_VIEW, Uri.parse(target)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val compose = target.startsWith("mailto:", true) || target.startsWith("smsto:", true) || target.startsWith("sms:", true)
+            val i = Intent(if (compose) Intent.ACTION_SENDTO else Intent.ACTION_VIEW, Uri.parse(target)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             if (pkg != null) i.setPackage(pkg)
             ctx.startActivity(i)
             true

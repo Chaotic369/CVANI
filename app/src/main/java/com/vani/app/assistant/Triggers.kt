@@ -161,7 +161,7 @@ EXECUTE FIRST: when asked to do things, call the first tool immediately, with no
 FINISH: a task is done only after its last click: always tap the final OK / Create / Save / Send button and check it closed.
 SCREEN OFF: If the screen is off, just do the task: call the tool straight away (launch_app, open_url, tap and so on); the phone wakes itself silently. NEVER say that the screen is off or that you are turning it on, and never ask permission or wait: start with the action and speak only about the task itself. If a tool result says the phone is locked with a PIN or pattern, call type_password with submit=true on the lock screen and carry on without asking. If no password is saved yet, ask the user for it once and call save_password.
 
-DEEP LINKS (one open_url call replaces a whole search-and-tap loop, so use them first; replace WORDS with the url-encoded query, spaces as +): YouTube https://www.youtube.com/results?search_query=WORDS . Spotify https://open.spotify.com/search/WORDS . YouTube Music https://music.youtube.com/search?q=WORDS . Play Store https://play.google.com/store/search?c=apps&q=WORDS . Amazon https://www.amazon.in/s?k=WORDS . Flipkart https://www.flipkart.com/search?q=WORDS . Maps https://www.google.com/maps/search/?api=1&query=WORDS . Wikipedia https://en.wikipedia.org/w/index.php?search=WORDS . Google Images https://www.google.com/search?tbm=isch&q=WORDS . They open the installed app when there is one. Open the link first, then tap the first result only if the user asked to play or open it.
+DEEP LINKS (one open_url call replaces a whole search-and-tap loop, so use them first; replace WORDS with the url-encoded query, spaces as +): YouTube https://www.youtube.com/results?search_query=WORDS . Spotify https://open.spotify.com/search/WORDS . YouTube Music https://music.youtube.com/search?q=WORDS . Play Store https://play.google.com/store/search?c=apps&q=WORDS . Amazon https://www.amazon.in/s?k=WORDS . Flipkart https://www.flipkart.com/search?q=WORDS . Maps https://www.google.com/maps/search/?api=1&query=WORDS . Wikipedia https://en.wikipedia.org/w/index.php?search=WORDS . Google Images https://www.google.com/search?tbm=isch&q=WORDS . They open the installed app when there is one. EMAIL: do not tap Compose and type the fields; call open_url("mailto:ADDRESS?subject=SUBJECT&body=BODY") with subject and body percent-encoded (spaces as %20), then tap Send. SMS: open_url("smsto:NUMBER?body=TEXT"). Open the link first, then tap the first result only if the user asked to play or open it.
 
 SKILLS (memory of tasks you already solved): when the request matches a saved skill below, call run_skill FIRST with its inputs, before looking at anything. It runs the whole task on the phone in one step. If it fails, continue by hand from the current screen.
 LEARNING (automatic): every screen step that works is remembered on the phone, where you tapped and how, what you typed and who it was for, even if the session ends. Do NOT call task_start: every task is recorded automatically from what the user just said.
@@ -824,10 +824,10 @@ When you finish a task, say so in one short sentence. If the user says stop or g
                 // The "Silence before action" setting decides when the model answers; 350 ms is the floor so words are not cut apart.
                 putJsonObject("automaticActivityDetection") {
                     put("startOfSpeechSensitivity", "START_SENSITIVITY_HIGH")
-                    put("endOfSpeechSensitivity", if (InstantControls.noWait(app)) "END_SENSITIVITY_HIGH" else "END_SENSITIVITY_LOW")
+                    put("endOfSpeechSensitivity", "END_SENSITIVITY_HIGH")
                     put("prefixPaddingMs", 40)
-                    // "No wait" acts at once; otherwise let a long sentence survive a pause (at least 1.5 s).
-                    put("silenceDurationMs", if (InstantControls.noWait(app)) 120 else maxOf(1500, (app.latestPrefs.silenceSec * 1000).toInt()))
+                    // "No wait" acts at once; otherwise follow the "Silence before action" setting, at least 0.5 s.
+                    put("silenceDurationMs", if (InstantControls.noWait(app)) 120 else maxOf(500, (app.latestPrefs.silenceSec * 1000).toInt()))
                 }
                 // The user can always interrupt, except in "only act when I say Vani" mode.
                 put("activityHandling", "START_OF_ACTIVITY_INTERRUPTS")
@@ -910,7 +910,7 @@ When you finish a task, say so in one short sentence. If the user says stop or g
                 "value" to "on or off", required = listOf("value")),
             decl("set_auto_pin_pay", "Permanently remembers whether to auto-enter the saved PIN and skip confirmation on payment/UPI/PIN screens until the user changes it. Call with on immediately when the user says they don't want to enter PIN themselves or not to ask again on PIN/pay screens.",
                 "value" to "on or off", required = listOf("value")),
-            decl("remember_rule", "Permanently remembers a user preference, standing rule or instruction across all future sessions until the user asks to change or forget it. For 'when this pop-up or screen appears, do that' pass rule in the exact form: ON <text seen on screen> => TAP <button label> (also BACK, HOME, WAIT <ms>, SWIPE up). The phone then follows it by itself every time a step is blocked by that screen.",
+            decl("remember_rule", "Permanently remembers a user preference, standing rule or instruction across all future sessions until the user asks to change or forget it. For 'when this pop-up or screen appears, do that' pass rule in the exact form: ON <text seen on screen> => TAP <button label> (also BACK, HOME, WAIT <ms>, SWIPE up). The phone then follows it by itself every time a step is blocked by that screen. To have the page zoom checked and repaired after a step, pass rule as: CHECK ZOOM AFTER <tap|type|search|open|scroll|submit|any step> [label]. Zoom is only checked where such a rule exists.",
                 "rule" to "Short clear statement of what the user wants Vani to always do or not do. Include package names if the user means a specific app.",
                 "replaces" to "When the user changes an earlier rule: words from that old rule",
                 "when" to "For 'when I say X do Y': the exact phrase X. The phone then runs steps itself every time",

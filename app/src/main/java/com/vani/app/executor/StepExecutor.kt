@@ -101,6 +101,8 @@ class StepExecutor(
     private var lastTap: Pair<Int, Int>? = null
     /** F15: the next step's target during [run]; seeing it is how a PIN step knows the PIN screen is behind us. */
     private var nextUp: Target? = null
+    /** Set while a step runs: the next step's target, only when it was NOT on screen before this step acted. */
+    private var awaited: Target? = null
 
     /** @return null on success, otherwise the failure message. */
     suspend fun run(steps: List<Step>, inputs: Map<String, String>, onEvent: (StepEvent) -> Unit = {}): String? {
@@ -304,11 +306,12 @@ class StepExecutor(
         SpeedLog.nextStep()
         SpeedLog.setScreen(screenKind())
         try {
-            return runStepUntimed(step, vars, onSetSkipNext, onSetErrorPolicy).let { r -> zoomNote?.let { zoomNote = null; "$r ($it)" } ?: r }.also { ok = true; verdict = verdictOf(it) }
+            return runStepUntimed(step, vars, onSetSkipNext, onSetErrorPolicy).also { if (zoomWanted) repairZoom(doubleTap = step.type != StepType.SET_TEXT) }.let { r -> zoomNote?.let { zoomNote = null; "$r ($it)" } ?: r }.also { ok = true; verdict = verdictOf(it) }
         } catch (e: ScreenUnreadable) {
             if (e.vaniInFront) SpeedLog.setScreen(SpeedLog.Screen.OWN)
             throw e
         } finally {
+            awaited = null
             val ms = (System.nanoTime() - t0) / 1_000_000
             SpeedLog.record(SpeedLog.Stage.TOTAL, ms, verdict)
             println("VaniTiming step=${step.type} ms=$ms ok=$ok strict=$strict lane=${laneProfile?.label ?: "default"}")
@@ -333,8 +336,14 @@ class StepExecutor(
                 throw StepFailure("Secure screen detected; Fast lane is locked off here", acted = false)
             }
         }
-        ensureNormalZoom(step)   // F20: a zoomed-in page makes every position wrong
+        if (ScreenReadiness.needsScreen(step.type)) ScreenRules.onSight(driver)
+        zoomWanted = ScreenRules.zoomAfter(step)
+        if (zoomWanted) noteNormalZoom()
         alreadyDone(step)?.let { return AlreadyDone.PREFIX + it }
+        awaited = nextUp?.takeIf { t ->
+            step.type in NEXT_AWARE && (!t.viewId.isNullOrBlank() || !t.text.isNullOrBlank() || !t.contentDesc.isNullOrBlank()) &&
+                driver.root()?.let { NodeFinder.find(it, t, driver.screenSize(), allowPosition = false) } == null
+        }
         repeat(step.retries.coerceAtLeast(0) + 1) { attempt ->
             currentCoroutineContext().ensureActive()
             try { return attemptStep(step, vars, onSetSkipNext, onSetErrorPolicy) } catch (e: ScreenUnreadable) { throw e } catch (e: HandOver) { throw e } catch (e: StepFailure) { last = e.message ?: last; acted = e.acted }
@@ -344,7 +353,7 @@ class StepExecutor(
                 try { return attemptStep(step, vars, onSetSkipNext, onSetErrorPolicy) } catch (e: ScreenUnreadable) { throw e } catch (e: HandOver) { throw e } catch (e: StepFailure) { last = e.message ?: last; acted = e.acted }
                 if (acted) throw StepFailure(last, true)
             }
-            if (attempt < step.retries) driver.settle(400)
+            if (attempt < step.retries) react(400)
         }
         // Renamed or moved element: use the same one Vani has seen before in this app, and save the repair.
         if (!last.startsWith("AMBIGUOUS") && !last.startsWith("FAILED")) SelfHeal.heal(driver, step, strict)?.let { return it }
@@ -454,6 +463,22 @@ class StepExecutor(
     @Volatile var lastSettleNote: String? = null
         private set
 
+    /**
+     * A pause after an action that ends as soon as the screen has reported a change and then been still for a moment.
+     * [maxMs] is only the ceiling, for when nothing is reported (or the phone gives no events): then it pauses as before.
+     */
+    private suspend fun react(maxMs: Long) {
+        val began = System.currentTimeMillis()
+        val cap = if (driver.turbo) maxOf(maxMs / 5, 20L) else maxOf(maxMs * 7 / 10, 20L)
+        var waited = 0L
+        while (waited < cap) {
+            currentCoroutineContext().ensureActive()
+            val ev = driver.lastUiEventMs()
+            if (ev >= began - REACT_SLACK_MS && System.currentTimeMillis() - ev >= REACT_QUIET_MS) return
+            driver.pause(10); waited += 10
+        }
+    }
+
     private suspend fun settleWait(maxMs: Long = 900) {
         val cap = when {
             laneProfile == null -> maxMs
@@ -475,6 +500,7 @@ class StepExecutor(
         var sawLoader = hasVisibleLoader(curRoot)
         var stable = 0L
         var elapsed = 0L
+        var seenAt: Bounds? = null; var held = 0
         val step = effectivePollMs
         val targetQuiet = effectiveQuietMs
         val targetStable = effectiveSettleStableMs
@@ -487,6 +513,13 @@ class StepExecutor(
             if (loading) sawLoader = true
             val cur = curRoot?.signature()
             val curEv = driver.lastUiEventMs()
+            // The next thing to act on has appeared and stopped moving: no need to wait for ads or animations elsewhere.
+            awaited?.let { t ->
+                val at = curRoot?.let { NodeFinder.find(it, t, driver.screenSize(), allowPosition = false) }?.node?.bounds
+                held = if (at != null && at == seenAt) held + 1 else 0
+                seenAt = at
+                if (held >= 2) return
+            }
             if (!loading && cur == prev && curEv == prevEv) {
                 stable += step
                 val quiet = if (eventsWork) (System.currentTimeMillis() - curEv) >= targetQuiet && stable >= step else stable >= targetStable
@@ -530,7 +563,7 @@ class StepExecutor(
             val named = !step.target?.text.isNullOrBlank() || !step.target?.contentDesc.isNullOrBlank() || !step.target?.viewId.isNullOrBlank()
             if (named && kbTop < sh && m.y >= kbTop && m.node?.editable != true) {
                 if (driver.back()) {
-                    driver.settle(350)
+                    react(350)
                     m = runCatching { locate(step) }.getOrDefault(m)
                 }
             }
@@ -691,6 +724,7 @@ class StepExecutor(
             if (hasExplicitTarget && !hasSemanticTarget && step.target != checkedElement && driver.visionBlocked())
                 throw HandOver("A remembered position is never used for typing here.")
             var polls = 0
+            var refitted = false
             // Re-find, focus, set (with clipboard-paste fallback for React/WebView forms) and verify non-hint readback on every poll.
             val emptyReads = ScreenReadiness.NullStreak()
             val ok = waitFor(maxWait) {
@@ -707,8 +741,10 @@ class StepExecutor(
                     activatedWrapper = true
                     barWasFocused = root.walk().any { it.focused && Guards.AddressBar.matches(it) }
                     val tapped = driver.tapAt(m.x, m.y) || (m.node?.click() ?: false)
-                    if (tapped) { driver.settle(250); return@waitFor null }
+                    if (tapped) { react(250); return@waitFor null }
                 }
+                // A zoom can push the field off screen: put the page back once, then look again.
+                if (n == null && m == null && polls > 1 && !refitted && zoomWanted) { refitted = true; repairZoom(doubleTap = false) }
                 // The address bar counts only when the step named it, never as a stand-in for a missing field.
                 // A search box on a browser's start page hands its typing to the address bar once tapped.
                 val barRevealed = activatedWrapper && !barWasFocused &&
@@ -737,7 +773,7 @@ class StepExecutor(
                     tappedFocus = true
                     val c = targetNode.bounds.clip(size.first, size.second)
                     runCatching { driver.tapAt(c.cx, c.cy) }
-                    driver.settle(150)
+                    react(150)
                 }
                 val existing = if (append && !targetNode.showingHint) (targetNode.text ?: "") else ""
                 val full = existing + value
@@ -764,17 +800,21 @@ class StepExecutor(
                 }
                 val setOk = targetNode.setText(full)
                 if (setOk) {
-                    driver.settle(250)
+                    react(250)
                     if (verified()) { used = targetNode; return@waitFor true }
                 }
                 // Fallback for JS/React/WebView inputs that ignore ACTION_SET_TEXT or silently discard it.
                 if (targetNode.pasteText(full)) {
-                    driver.settle(250)
+                    react(250)
                     if (verified()) { used = targetNode; return@waitFor true }
                 }
                 null
             } ?: throw StepFailure(ambiguousFields ?: if (barRefused) Guards.AddressBar.REFUSAL else if (hasExplicitTarget && !activatedWrapper) "Could not find editable field ${step.target?.describe()}" else "Text was not accepted by the field")
             used?.let { onResolved?.invoke(step, Match(it, it.bounds.cx, it.bounds.cy, "text field")) }
+            // The user's keyboard rule, done by the phone so it does not depend on the model remembering it.
+            if (com.vani.app.assistant.RuleGuard.closeKeyboard(ScreenRules.provider()) && driver.keyboardTop() < driver.screenSize().second) {
+                driver.back(); react(250)
+            }
             "Text set (${value.length} chars) in field ${Guards.fieldLabel(used)}, read back from the field"
         }
         StepType.ENTER_PIN -> enterPinStep(step)
@@ -784,7 +824,7 @@ class StepExecutor(
         StepType.GLOBAL -> {
             val a = step.value?.trim().orEmpty()
             if (!driver.global(a)) throw StepFailure("System action \"$a\" was rejected (unknown or not supported on this Android version)")
-            driver.settle(600); "System action: $a"
+            react(600); "System action: $a"
         }
         StepType.SYSTEM -> {
             val raw = step.value?.trim().orEmpty()
@@ -864,10 +904,12 @@ class StepExecutor(
      * and custom UPI / banking numeric keypads (0-9 + confirm/tick), never logging or returning the secret.
      */
     private companion object {
-        private val ZOOM_GUARDED = setOf(StepType.TAP, StepType.LONG_PRESS, StepType.HOLD, StepType.SET_TEXT, StepType.SELECT_TEXT)
+        private val NEXT_AWARE = setOf(StepType.TAP, StepType.SUBMIT, StepType.OPEN_URL, StepType.WEB_SEARCH, StepType.LAUNCH)
+        private const val REACT_SLACK_MS = 30L
+        private const val REACT_QUIET_MS = 50L
         private val BROWSER_HINTS = listOf("chrome", "browser", "firefox", "brave", "edge", "opera", "webview", "duckduckgo", "vivaldi", "samsung.android.app.sbrowser")
-        /** F20/F21: when the user last zoomed in on purpose (shared by every executor), so the guard does not undo it. */
-        @Volatile private var userZoomAt = 0L
+        /** Normal text size per site, shared because a new executor is made for each AI action. */
+        @Volatile private var zoomBaselines = PageZoom.Baselines()
         const val PIN_GAP_MS = 20_000L
         @Volatile var lastPinAt = 0L
     }
@@ -999,17 +1041,17 @@ class StepExecutor(
         if (!field.focused && field.bounds.area > 0) {
             val c = field.bounds.clip(size.first, size.second)
             runCatching { driver.tapAt(c.cx, c.cy) }
-            driver.settle(150)
+            react(150)
         }
         lastPinAt = System.currentTimeMillis()
         val before = driver.root()?.signature()
         var accepted = field.setText(secret)
-        if (accepted) driver.settle(200)
+        if (accepted) react(200)
         val afterSet = driver.root()
         val changed = afterSet?.signature() != before || afterSet?.walk()?.any { it.editable && !it.showingHint && (it.text?.length ?: 0) >= secret.length } == true
         if (!accepted || !changed) {
             accepted = field.pasteText(secret)
-            if (accepted) driver.settle(200)
+            if (accepted) react(200)
         }
         if (!accepted) throw StepFailure("The PIN/password field refused the saved PIN")
         if (wantSubmit || (!wantNoSubmit && field.password)) {
@@ -1149,7 +1191,7 @@ class StepExecutor(
             driver.swipeBy(x1, safeY, x2, safeY, dur) || driver.swipe(if (fwd) "left" else "right", gentle = true)
         }
         if (!ok) throw StepFailure("Nothing could be scrolled $dir")
-        if (root == null) { driver.settle(350); return true }
+        if (root == null) { react(350); return true }
         return waitFor(if (fast) 700 else 1100) { driver.root()?.signature() != before } != null
     }
 
@@ -1166,13 +1208,19 @@ class StepExecutor(
             }
             "until" -> {
                 val q = step.target?.text?.takeIf { it.isNotBlank() } ?: step.target?.contentDesc?.takeIf { it.isNotBlank() } ?: throw StepFailure("Scroll until needs the text to look for")
-                var stuck = 0
-                for (n in 0..25) {
-                    val curRoot = driver.root()
-                    val sparse = curRoot == null || ScreenIndex.last.size < 6
-                    if (visibleText(curRoot, q) || (laneProfile?.allowOcr != false && sparse && driver.ocrFind(q) != null)) return "Found \"$q\"" + if (n > 0) " after $n scrolls" else ""
-                    if (scrollOnce(dir, step.amount, false, null)) stuck = 0 else if (++stuck >= 2) break
+                suspend fun search(d: String): String? {
+                    var stuck = 0
+                    for (n in 0..25) {
+                        val curRoot = driver.root()
+                        val sparse = curRoot == null || ScreenIndex.last.size < 6
+                        if (visibleText(curRoot, q) || (laneProfile?.allowOcr != false && sparse && driver.ocrFind(q) != null)) return "Found \"$q\"" + if (n > 0) " after $n scrolls" else ""
+                        if (scrollOnce(d, step.amount, false, null)) stuck = 0 else if (++stuck >= 2) break
+                    }
+                    return null
                 }
+                search(dir)?.let { return it }
+                // Not that way: look back the other way (the target may be behind the start point).
+                search(when (dir) { "down" -> "up"; "up" -> "down"; "left" -> "right"; else -> "left" })?.let { return it }
                 throw StepFailure("Did not find \"$q\" while scrolling $dir (reached the end)")
             }
             else -> {
@@ -1231,7 +1279,6 @@ class StepExecutor(
             g = PinchMeasure.correction(spec, g, reading.scale, total) ?: break
             curRoot = afterRoot ?: break
         }
-        if (zoomIn) userZoomAt = System.currentTimeMillis()
         val dir = if (zoomIn) "in" else "out"
         val asked = spec.target?.let { " (asked ${PinchMeasure.fmt(it)})" } ?: ""
         val note = (if (tries > 1) ", corrected once" else "") + (if (shift > 0) ", centre moved $shift px to keep both fingers on screen" else "")
@@ -1253,40 +1300,63 @@ class StepExecutor(
 
     // ---- F20: page zoom guard --------------------------------------------------------------------
 
-    /** Test hook: forget a remembered user zoom-in. */
-    fun forgetUserZoom() { userZoomAt = 0L }
+    /** Test hook: forget the remembered normal text sizes. */
+    fun forgetZoomSizes() { zoomBaselines = PageZoom.Baselines() }
 
-    private val zoomBaselines = PageZoom.Baselines()
     private var zoomNote: String? = null
 
-    /**
-     * F20: before a tap, long-press, hold, typing or text selection in a browser, check whether the page is zoomed in. If it is,
-     * reset it (double-tap on an empty spot first, then measured pinches out, at most [PageZoom.MAX_TRIES] tries in all) and only
-     * then continue. If it cannot be reset the step stops instead of tapping at positions that no longer match. Skipped for a few
-     * minutes after the user's own zoom-in, and never for the pinch step itself.
-     */
-    private suspend fun ensureNormalZoom(step: Step) {
-        if (step.type !in ZOOM_GUARDED) return
-        if (userZoomAt != 0L && System.currentTimeMillis() - userZoomAt < 10 * 60_000L) return
+    /** True while the running step has a "check zoom after" rule. Nothing about zoom is looked at otherwise. */
+    private var zoomWanted = false
+
+    /** Before a step with a zoom rule: note the normal text size, so the page can be put back to exactly that. Only looks. */
+    private suspend fun noteNormalZoom() {
         val pkg = driver.currentPackage() ?: return
         if (BROWSER_HINTS.none { pkg.lowercase().contains(it) }) return
         val root = driver.root() ?: return
         val (w, h) = driver.screenSize()
+        val look = PageZoom.look(root, w, h); val site = PageZoom.siteKey(pkg, root)
+        if (PageZoom.fault(look, zoomBaselines.get(site), h) == PageZoom.Fault.NONE) zoomBaselines.remember(site, look)
+    }
+
+    /** The typing field went missing on a step whose zoom the user asked to check. Never fails the step. */
+    private suspend fun repairZoom(doubleTap: Boolean) {
+        try { fixPage(doubleTap)?.let { zoomNote = it } }
+        catch (e: kotlin.coroutines.cancellation.CancellationException) { throw e }
+        catch (e: Exception) { /* the step's own result stands */ }
+    }
+
+    /**
+     * Too big: double-tap on an empty spot, then measured pinches out. Too small: measured pinches in.
+     * At most [PageZoom.MAX_TRIES] tries. Returns a note saying what happened, or null when the page was fine.
+     */
+    private suspend fun fixPage(doubleTap: Boolean): String? {
+        val pkg = driver.currentPackage() ?: return null
+        if (BROWSER_HINTS.none { pkg.lowercase().contains(it) }) return null
+        val root = driver.root() ?: return null
+        val (w, h) = driver.screenSize()
         var look = PageZoom.look(root, w, h)
         val site = PageZoom.siteKey(pkg, root); val normal = zoomBaselines.get(site)
-        if (!PageZoom.zoomed(look, normal)) { zoomBaselines.remember(site, look); return }
-        for (n in 1..PageZoom.MAX_TRIES) {
-            val cur = driver.root() ?: break
-            val spot = if (n == 1) PageZoom.emptyPoint(cur, w, h) else null
-            if (spot != null) { driver.doubleTapAt(spot.first, spot.second); settleWait(900) }
-            else try {
-                pinchStep(Step(StepType.PINCH, value = "out", scale = PageZoom.scaleBack(look, normal).toFloat(), timeoutMs = 3000, retries = 0))
-            } catch (e: ScreenUnreadable) { throw e } catch (e: StepFailure) { /* counts as a failed try */ }
-            val after = driver.root() ?: break
-            look = PageZoom.look(after, w, h)
-            if (!PageZoom.zoomed(look, normal)) { zoomBaselines.remember(site, look); zoomNote = "page zoom was reset first, $n ${if (n == 1) "try" else "tries"}"; return }
-        }
-        throw StepFailure("This page is zoomed in and I could not reset it after ${PageZoom.MAX_TRIES} tries, so I did not act on it. Pinch it back to normal or reload the page, then try again.")
+        val first = PageZoom.fault(look, normal, h)
+        if (first == PageZoom.Fault.NONE) { zoomBaselines.remember(site, look); return null }
+        var fault = first
+            for (n in 1..PageZoom.MAX_TRIES) {
+                val cur = driver.root() ?: break
+                val spot = if (doubleTap && n == 1 && fault == PageZoom.Fault.BIG) PageZoom.emptyPoint(cur, w, h) else null
+                if (spot != null) { driver.doubleTapAt(spot.first, spot.second); settleWait(900) }
+                else try {
+                    val big = fault == PageZoom.Fault.BIG
+                    val scale = if (big) PageZoom.scaleBack(look, normal) else PageZoom.scaleUp(look, normal, h)
+                    pinchStep(Step(StepType.PINCH, value = if (big) "out" else "in", scale = scale.toFloat(), timeoutMs = 3000, retries = 0))
+                } catch (e: ScreenUnreadable) { throw e } catch (e: StepFailure) { /* counts as a failed try */ }
+                val after = driver.root() ?: break
+                look = PageZoom.look(after, w, h)
+                fault = PageZoom.fault(look, normal, h)
+                if (fault == PageZoom.Fault.NONE) {
+                    zoomBaselines.remember(site, look)
+                    return "page zoom was reset first, $n ${if (n == 1) "try" else "tries"}"
+                }
+            }
+        return "NOT confirmed: the page zoom is still wrong after ${PageZoom.MAX_TRIES} tries"
     }
 
     private suspend fun tapLabel(vararg labels: String): Boolean {
@@ -1318,7 +1388,7 @@ class StepExecutor(
                 if (field != null && field.selectRange(0, len(field))) "Selected all text in the field"
                 else {
                     val t = named?.let { it.x to it.y } ?: field?.let { it.bounds.cx to it.bounds.cy } ?: throw StepFailure("Select all needs a target (text or field)")
-                    driver.longPressAt(t.first, t.second); driver.settle(400)
+                    driver.longPressAt(t.first, t.second); react(400)
                     if (tapLabel("Select all", "Select All")) "Selected all (via long-press toolbar)" else "Long-pressed; the selection toolbar did not offer Select all"
                 }
             }
@@ -1378,8 +1448,15 @@ class StepExecutor(
         val ocrAllowed = laneProfile?.allowOcr != false
         if (hasSemantic) {
             val readLabel = t.text?.takeIf { it.isNotBlank() } ?: t.contentDesc?.takeIf { it.isNotBlank() }
+            val began = clock()
+            var popupChecked = false
             val found = try {
-                waitForScreen(step.timeoutMs) { root -> NodeFinder.find(root, t, driver.screenSize(), allowPosition = false) }
+                waitForScreen(step.timeoutMs) { root ->
+                    val hit = NodeFinder.find(root, t, driver.screenSize(), allowPosition = false)
+                    // Still missing after a moment: a pop-up may be covering it. Clear it now, not after the whole timeout.
+                    if (hit == null && !popupChecked && clock() - began >= 700L) { popupChecked = true; ScreenRules.handle(driver) }
+                    hit
+                }
             } catch (e: ScreenUnreadable) {
                 // F1: no readable window. A screenshot may still show the label, unless Vani itself is in front or Fast lane forbids OCR.
                 if (ocrAllowed && !e.vaniInFront && readLabel != null) driver.ocrFind(readLabel)?.let { (x, y) -> return Match(null, x, y, "on-screen text (OCR)") }

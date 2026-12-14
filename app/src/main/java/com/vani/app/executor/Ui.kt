@@ -134,7 +134,17 @@ fun com.vani.app.data.Target?.isSet(): Boolean = this != null && (!viewId.isNull
 /** Several windows merged into one tree; [children] are ordered topmost first. */
 interface WindowStack : UiNode
 
-fun UiNode.walk(): Sequence<UiNode> = sequence { yield(this@walk); for (c in children) yieldAll(c.walk()) }
+fun UiNode.walk(): Sequence<UiNode> = sequence {
+    // Same top-down order as a recursive walk, without one nested sequence per level.
+    val stack = ArrayDeque<UiNode>()
+    stack.addLast(this@walk)
+    while (stack.isNotEmpty()) {
+        val n = stack.removeLast()
+        yield(n)
+        val c = n.children
+        for (i in c.indices.reversed()) stack.addLast(c[i])
+    }
+}
 
 /** Text that changes on its own: clocks, running timers, "5 sec ago". */
 private val TICKING = Regex(

@@ -115,6 +115,8 @@ class IntentMatcher(
         SAVE_APP_A.find(teachRaw)?.let { m -> return LocalIntent.Control("save_app_name", mapOf("alias" to m.groupValues[1].trim(), "appName" to m.groupValues[2].trim()), "") }
         SAVE_APP_B.find(teachRaw)?.let { m -> return LocalIntent.Control("save_app_name", mapOf("alias" to m.groupValues[1].trim(), "appName" to m.groupValues[2].trim()), "") }
         SAVE_PIN_RX.find(teachRaw)?.let { m -> return LocalIntent.Control("save_password", mapOf("password" to m.groupValues[1].trim()), "") }
+        // "If X appears tap Y" / "when I say X open Y" is a rule even without the word "remember".
+        if (RuleGuard.compile(teachRaw) != null) return LocalIntent.Control("remember_rule", mapOf("rule" to teachRaw), "")
         REMEMBER_RULE_RX.find(teachRaw)?.let { m -> return LocalIntent.Control("remember_rule", mapOf("rule" to m.groupValues[1].trim()), "") }
         FORGET_RULE_RX.find(teachRaw)?.let { m -> return LocalIntent.Control("forget_rule", mapOf("rule" to m.groupValues[1].trim()), "") }
         // 2. saved actions: phrase or "<name> [on|in <app>]", extracting {inputs} from the remainder

@@ -6,6 +6,7 @@ import com.vani.app.data.Target
 import com.vani.app.executor.*
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
+import org.junit.After
 import org.junit.Before
 import org.junit.Test
 
@@ -41,32 +42,37 @@ class PageZoomTest {
             return true
         }
     }
-    @Before fun forgetUserZoom() { StepExecutor(Browser()).forgetUserZoom() }
+    @Before fun reset() { StepExecutor(Browser()).forgetZoomSizes(); ScreenRules.provider = { emptyList() } }
+    @After fun clear() { ScreenRules.provider = { emptyList() } }
 
     private val tapBuy = Step(StepType.TAP, Target(text = "Buy"), timeoutMs = 400, retries = 0)
 
-    @Test fun anUnzoomedPageIsLeftAlone() = runTest {
-        val b = Browser(); StepExecutor(b, failOnNoEffect = false).runStep(tapBuy)
-        assertEquals(0, b.doubleTaps); assertEquals(0, b.pinches)
+    private fun rule(r: String) { ScreenRules.provider = { listOf(r) } }
+    private suspend fun run(b: Browser) = StepExecutor(b, failOnNoEffect = false).runStep(tapBuy)
+
+    @Test fun withoutARuleZoomIsNeverTouched() = runTest {
+        val b = Browser(zoom = 1.8); run(b)
+        assertEquals(1.8, b.zoom, 0.001); assertEquals(0, b.doubleTaps); assertEquals(0, b.pinches)
     }
 
-    @Test fun aZoomedPageIsResetBeforeTheTap() = runTest {
-        val b = Browser(zoom = 1.8); val msg = StepExecutor(b, failOnNoEffect = false).runStep(tapBuy)
-        assertEquals(1.0, b.zoom, 0.001); assertEquals(1, b.doubleTaps); assertEquals(0, b.pinches)
-        assertTrue(msg, msg.contains("page zoom was reset first"))
-        assertTrue("the tap came after the reset", b.taps.isNotEmpty())
+    @Test fun aRuleForThisStepRepairsAZoomedPageAfterIt() = runTest {
+        rule("check zoom after tap Buy"); val b = Browser(zoom = 1.8); val msg = run(b)
+        assertEquals(1.0, b.zoom, 0.001); assertTrue(msg, msg.contains("page zoom was reset"))
     }
 
-    @Test fun whenTheDoubleTapDoesNothingMeasuredPinchesFollow() = runTest {
-        val b = Browser(zoom = 2.0, doubleTapResets = false); val msg = StepExecutor(b, failOnNoEffect = false).runStep(tapBuy)
-        assertEquals(1.0, b.zoom, 0.3); assertTrue(b.pinches in 1..2); assertTrue(msg, msg.contains("page zoom was reset first"))
+    @Test fun aRuleForAnotherStepDoesNothing() = runTest {
+        rule("CHECK ZOOM AFTER TAP Send"); val b = Browser(zoom = 1.8); run(b)
+        assertEquals(1.8, b.zoom, 0.001)
     }
 
-    @Test fun afterThreeFailedTriesTheStepStopsAndNothingIsTapped() = runTest {
-        val b = Browser(zoom = 2.0, doubleTapResets = false, pinchWorks = false)
-        val e = try { StepExecutor(b, failOnNoEffect = false).runStep(tapBuy); null } catch (e: StepFailure) { e }
-        assertNotNull(e); assertTrue(e!!.message!!.contains("zoomed in"))
-        assertTrue(b.taps.isEmpty()); assertEquals(1, b.doubleTaps); assertTrue("at most 3 tries in all", b.pinches <= 2 * 2)
+    @Test fun aShrunkenPageIsEnlargedWhenARuleAsks() = runTest {
+        rule("check zoom after any step"); val b = Browser(zoom = 0.3); run(b)
+        assertTrue("zoom=${b.zoom}", b.zoom > 0.7)
+    }
+
+    @Test fun aPageThatCannotBeFixedIsReportedNotHidden() = runTest {
+        rule("check zoom after tap"); val msg = run(Browser(zoom = 2.0, doubleTapResets = false, pinchWorks = false))
+        assertTrue(msg, msg.contains("still wrong"))
     }
 
     @Test fun theNormalSizeOfASiteIsRememberedAndSmallerThanItTextCountsAsZoomed() {
@@ -102,6 +108,15 @@ class PageZoomTest {
         assertTrue(b.zoom > 1.3)
         ex.runStep(tapBuy)
         assertEquals("zoom kept", 0, b.doubleTaps)
-        ex.forgetUserZoom()
+        ex.forgetZoomSizes()
+    }
+
+
+
+
+    @Test fun tinyTextIsSmallAndNormalTextIsNot() {
+        assertEquals(PageZoom.Fault.SMALL, PageZoom.fault(PageZoom.Look(false, 0, null, 10.0), null, 2000))
+        assertEquals(PageZoom.Fault.NONE, PageZoom.fault(PageZoom.Look(false, 0, 40.0), null, 2000))
+        assertEquals(PageZoom.Fault.SMALL, PageZoom.fault(PageZoom.Look(false, 0, 20.0), 40.0, 2000))
     }
 }

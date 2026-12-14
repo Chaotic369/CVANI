@@ -27,7 +27,8 @@ class RealNode(private val n: AccessibilityNodeInfo, private val ctx: Context? =
     override val editable get() = n.isEditable
     override val password get() = n.isPassword
     override val scrollable get() = n.isScrollable
-    override val children: List<UiNode> get() = (0 until n.childCount).mapNotNull { n.getChild(it)?.let { c -> RealNode(c, ctx) } }
+    // Read once per snapshot: every getChild() is a call into the other app, and one step walks the tree many times.
+    override val children: List<UiNode> by lazy(LazyThreadSafetyMode.PUBLICATION) { (0 until n.childCount).mapNotNull { n.getChild(it)?.let { c -> RealNode(c, ctx) } } }
     override val className get() = n.className?.toString()
     override val clickable get() = n.isClickable
         override val longClickable get() = n.isLongClickable
@@ -205,7 +206,9 @@ class RealNode(private val n: AccessibilityNodeInfo, private val ctx: Context? =
                         win.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_SYSTEM
                 }.sortedByDescending { it.layer }
                 for (win in ordered) {
-                    val r = runCatching { win.root }.getOrNull() ?: continue
+                    val r = runCatching {
+                        if (Build.VERSION.SDK_INT >= 33) win.getRoot(AccessibilityNodeInfo.FLAG_PREFETCH_DESCENDANTS_HYBRID) else win.root
+                    }.getOrNull() ?: continue
                     if (r.packageName?.toString() == packageName) continue
                     if (win.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_SYSTEM) {
                         val rb = Rect(); win.getBoundsInScreen(rb)

@@ -119,12 +119,12 @@ data class Prefs(
 
 class SettingsRepo(private val ctx: Context) {
     private object K {
-        val silence = floatPreferencesKey("silence"); val model = stringPreferencesKey("model_v2")
+        val silence = floatPreferencesKey("silence"); val model = stringPreferencesKey("model_v3")
         val wake = booleanPreferencesKey("wake"); val sens = floatPreferencesKey("sens")
         val volDD = booleanPreferencesKey("voldd"); val volUD = booleanPreferencesKey("volud")
         val float = booleanPreferencesKey("float"); val confirm = booleanPreferencesKey("confirm")
         val gKey = stringPreferencesKey("gemini_key_enc"); val pKey = stringPreferencesKey("pico_key_enc")
-        val wakeModel = stringPreferencesKey("wake_model"); val liveModel = stringPreferencesKey("live_model_v2")
+        val wakeModel = stringPreferencesKey("wake_model"); val liveModel = stringPreferencesKey("live_model_v3")
                 val ext = booleanPreferencesKey("ext_triggers")
         val wakeEngine = stringPreferencesKey("wake_engine"); val owwThr = floatPreferencesKey("oww_threshold")
         val oOpacity = intPreferencesKey("ov_opacity_v2"); val oBg = stringPreferencesKey("ov_bg_v2"); val oText = floatPreferencesKey("ov_text")
@@ -207,8 +207,11 @@ class SettingsRepo(private val ctx: Context) {
         if (clean.isEmpty()) return userRulesNow()
         var out: List<String> = emptyList()
         edit { p ->
-            val cur = decodeRules(p[K.userRules]).filterNot { it.equals(clean, true) || (!clean.startsWith("WHEN ") && !it.startsWith("WHEN ") && !clean.startsWith("ON ") && !it.startsWith("ON ") && com.vani.app.assistant.RuleGuard.similar(it, clean)) }
-            out = (cur + clean).takeLast(200)
+            val cur = decodeRules(p[K.userRules]).filterNot { it.equals(clean, true) || (!clean.startsWith("WHEN ") && !it.startsWith("WHEN ") && !clean.startsWith("ON ") && !it.startsWith("ON ") && !clean.contains("zoom after", true) && !it.contains("zoom after", true) && com.vani.app.assistant.RuleGuard.similar(it, clean)) }
+            // Also store the runnable form, replacing an older one with the same screen text or phrase.
+            val run = com.vani.app.assistant.RuleGuard.compile(clean)
+            val kept = if (run == null) cur else cur.filterNot { it.substringBefore(" => ").equals(run.substringBefore(" => "), true) }
+            out = (kept + listOfNotNull(clean, run)).takeLast(200)
             p[K.userRules] = AppJson.encodeToString(out)
         }
         userRulesCache = out
@@ -226,7 +229,7 @@ class SettingsRepo(private val ctx: Context) {
                 out = emptyList()
             } else {
                 val hit = com.vani.app.assistant.RuleGuard.closest(cur, q)
-                if (hit != null) { removed = hit; out = cur.filterNot { it == hit } } else out = cur
+                if (hit != null) { removed = hit; out = cur.filterNot { it == hit || it == com.vani.app.assistant.RuleGuard.compile(hit) } } else out = cur
             }
             p[K.userRules] = AppJson.encodeToString(out)
         }

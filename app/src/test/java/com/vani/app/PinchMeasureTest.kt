@@ -15,7 +15,7 @@ import kotlin.math.ln
 /** F21: finger geometry, reading the scale back, the verdict, the corrected retry, and the whole step over a simulated zoomable page. */
 class PinchMeasureTest {
     private val W = 1000; private val H = 2000
-    @Before fun forgetUserZoom() { StepExecutor(FakeScreenBase()).forgetUserZoom() }
+    @Before fun forgetZoomSizes() { StepExecutor(FakeScreenBase()).forgetZoomSizes() }
 
     // ------------------------------------------------------------ geometry
     @Test fun fingersAreOppositeAndEquallyFarFromTheCentre() {
