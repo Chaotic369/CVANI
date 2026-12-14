@@ -1562,6 +1562,8 @@ Tools: switch_mode(mode), vani_settings(action,key,value), window_manage(action,
         if (tryTimerOrBlackoutCommand(norm)) return
         if (tryTodoCommand(norm, text)) return
 
+        if (com.vani.app.executor.MiniBrowser.voice(app, norm)) { logBrain("rules", "mini browser", text); return }
+
         // "play X": open the top video directly
         SongPlay.query(norm)?.let { q ->
             logBrain("rules", "play song", text)

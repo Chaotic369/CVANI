@@ -827,13 +827,15 @@ class OverlayManager(private val ctx: Context) {
 
     private var floating: View? = null
 
-    fun canMorph() = canDraw() && (card != null || BlackoutOverlay.black)
+    fun canMorph() = canDraw()
+    fun hasCard() = card != null
 
     /** Puts a panel inside the orb card, or in the middle of the blackout screen. null removes it. */
     fun morph(panel: View?) {
         floating?.let { runCatching { wm()?.removeView(it) } }; floating = null
-        card?.setPanel(if (BlackoutOverlay.black) null else panel)
-        if (panel == null || !BlackoutOverlay.black || !canDraw()) return
+        val inCard = !BlackoutOverlay.black && card != null
+        card?.setPanel(if (inCard) panel else null)
+        if (panel == null || inCard || !canDraw()) return
         val p = lp(Gravity.CENTER, 0).apply { width = dp(310) }
         if (runCatching { wm()?.addView(panel, p) }.isSuccess) floating = panel
     }

@@ -2261,7 +2261,7 @@ When you finish a task, say so in one short sentence. If the user says stop or g
             flushSpeech()
         }
         lastKind = kind; buf.append(t)
-        val song = kind == "you" && !localMode && songFromLive(buf.toString())
+        val song = kind == "you" && !localMode && (browserFromLive(buf.toString()) || songFromLive(buf.toString()))
         if (kind == "you") { speechSeq++; if (InstantSteps.isStop(buf.toString())) stopSeq++ }
         if (kind == "you" && VaniGate.strip(buf.toString()) != null) askedAt = System.currentTimeMillis()
         if (!song && kind == "you" && instantStream) feedInstant(t)
@@ -2287,6 +2287,25 @@ When you finish a task, say so in one short sentence. If the user says stop or g
         app.overlay.updateLive((if (kind == "you") "You: " else "Vani: ") + full.trim().takeLast(110))
         publish(LiveEntry(System.currentTimeMillis(), kind, com.vani.app.data.Redact.text(full.trim())))
         // LocalLive handles its own fast-path dispatch; avoid racing tryInstant() here.
+    }
+
+    private var browserJob: kotlinx.coroutines.Job? = null
+
+    /** Same pause rule as songs: act once the transcript stops growing. */
+    private fun browserFromLive(heard: String): Boolean {
+        browserJob?.cancel()
+        if (gating() && !addressed(heard)) return false
+        val said = (VaniGate.strip(heard) ?: heard).trim()
+        if (!com.vani.app.executor.MiniBrowser.handles(said)) return false
+        browserJob = scope.launch {
+            delay(700)
+            if (active.value && com.vani.app.executor.MiniBrowser.voice(app, said)) {
+                armSuppress(); clearPlayback(); muteTurn = true
+                songUntil = System.currentTimeMillis() + SUPPRESS_MS
+                ack()
+            }
+        }
+        return true
     }
 
     private var songJob: kotlinx.coroutines.Job? = null
