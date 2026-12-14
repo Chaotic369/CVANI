@@ -435,7 +435,7 @@ When you finish a task, say so in one short sentence. If the user says stop or g
                 if (!android.speech.SpeechRecognizer.isRecognitionAvailable(app)) { fail("This phone has no speech recogniser (Google Soda). Enable Google Speech Services or switch to Gemini Live in Settings."); return@launch }
             } else if (key.isNullOrBlank()) { fail("No Gemini API key saved. Add one in Settings, or switch Live engine to Local."); return@launch }
             localMode = useLocal; fastVad = true
-            instantStream = !useLocal && instant.on()
+            instantStream = !useLocal && instant.on(); com.vani.app.executor.InstantMode.session = instantStream
             chain = !useLocal && (instantStream || InstantControls.chain(app)); chainBuf.setLength(0); chainRan.clear(); chainAt = 0L
             if (instantStream) { wireInstant(); instant.start() } else instant.stop()
             ready = false; micWanted = mic; micOn.value = false
@@ -1939,7 +1939,7 @@ When you finish a task, say so in one short sentence. If the user says stop or g
                 }
                 "vani_timer" -> { desc = "Timer: ${s("op")}"; BlackoutOverlay.command(s("op"), s("seconds"), s("label").ifBlank { s("items") }) }
                 "vani_todo" -> { desc = "To-do: ${s("op")}"; com.vani.app.data.Redact.text(TodoStore.handle(app, s("op"), s("title"), s("list"), s("time"), s("target"), s("day"))) }
-                "end_session" -> { desc = "End session"; scope.launch { delay(2500); finish(null) }; "Ending the session." }
+                "end_session" -> { desc = "End session"; scope.launch { delay(2500); if (instantStream) instant.drain(8000L); finish(null) }; "Ending the session." }
                     "window_manage" -> {
                         val act = s("action").trim()
                         val a1 = s("app1").trim()
@@ -2025,7 +2025,7 @@ When you finish a task, say so in one short sentence. If the user says stop or g
                 val pkg = rawPkg.lowercase()
                 val isWeb = ScreenIndex.hasWebView || pkg.contains("chrome") || pkg.contains("browser") || pkg.contains("firefox") || pkg.contains("brave") || pkg.contains("edge") || pkg.contains("opera") || pkg.contains("webview")
                 val pinScreen = drv != null && isPinScreen(drv)
-                if (svc != null && drv != null && com.vani.app.executor.ShotPolicy.wanted(sparse, forceShot, unchangedStreak, hasLook, pinScreen, isWeb)) {   // F17: on demand only
+                if (svc != null && drv != null && !com.vani.app.executor.InstantMode.noVision() && com.vani.app.executor.ShotPolicy.wanted(sparse, forceShot, unchangedStreak, hasLook, pinScreen, isWeb)) {   // F17: on demand only
                     val (sw, sh) = runCatching { drv.screenSize() }.getOrDefault(1 to 1)
                     val bmp = com.vani.app.data.SpeedLog.measure(com.vani.app.data.SpeedLog.Stage.SCREENSHOT) { runCatching { ScreenOcr.screenshot(svc) }.getOrNull() }
                     if (sparse) {
@@ -2548,7 +2548,7 @@ When you finish a task, say so in one short sentence. If the user says stop or g
         epoch++
         runCatching { ws?.close(1000, "bye") }; ws = null
         local.shutdown(); localMode = false; localShot = null
-        instant.stop(); instantStream = false
+        instant.stop(); instantStream = false; com.vani.app.executor.InstantMode.session = false
         micJob?.cancel(); micJob = null
         playQueue.close(); playJob?.cancel(); playJob = null; track = null
         runCatching {

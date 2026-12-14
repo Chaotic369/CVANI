@@ -36,6 +36,30 @@ object SelfHeal {
     fun rank(old: Target, pool: List<Target>, minScore: Int): List<Target> =
         pool.map { it to score(old, it) }.filter { it.second >= minScore }.sortedByDescending { it.second }.map { it.first }.distinct().take(5)
 
+    /**
+     * Fast path used by locate(): after a short first look fails, look for the same element under its old/new name on the tree that
+     * is already in hand. Returns a [Match] the normal tap path (hit test, verification) then acts on, so a healed tap is checked
+     * like any other. No waiting here: the saved target is only updated once the step really worked ([onHealed] is told now,
+     * because the match is exact by id or by words, never a loose guess).
+     */
+    suspend fun find(driver: ScreenDriver, step: Step, strict: Boolean): Match? {
+        val old = step.target ?: return null
+        if (step.type != StepType.TAP && step.type != StepType.LONG_PRESS && step.type != StepType.HOLD && step.type != StepType.SET_TEXT) return null
+        val pkg = driver.currentPackage() ?: return null
+        val cands = rank(old, runCatching { known(pkg) }.getOrDefault(emptyList()), if (strict) SAME_WORDS else CLOSE_WORDS)
+        if (cands.isEmpty()) return null
+        val root = driver.root() ?: return null
+        for (c in cands) {
+            val node = root.walk().firstOrNull { n ->
+                n.visible && n.bounds.area > 0 &&
+                    ((!c.viewId.isNullOrBlank() && n.viewId == c.viewId) || (!c.text.isNullOrBlank() && n.text.equals(c.text, true)) || (!c.contentDesc.isNullOrBlank() && n.contentDesc.equals(c.contentDesc, true)))
+            } ?: continue
+            runCatching { onHealed(pkg, old, c) }
+            return Match(node, node.bounds.cx, node.bounds.cy, "self-heal (${label(old)} -> ${label(c)})")
+        }
+        return null
+    }
+
     /** Tries to finish [step] through a renamed element. Returns a note, or null when nothing safe was found. */
     suspend fun heal(driver: ScreenDriver, step: Step, strict: Boolean): String? {
         val old = step.target ?: return null
@@ -49,6 +73,7 @@ object SelfHeal {
                 n.visible && n.bounds.area > 0 &&
                     ((!c.viewId.isNullOrBlank() && n.viewId == c.viewId) || (!c.text.isNullOrBlank() && n.text.equals(c.text, true)) || (!c.contentDesc.isNullOrBlank() && n.contentDesc.equals(c.contentDesc, true)))
             } ?: continue
+            driver.mark(node.bounds.cx, node.bounds.cy, step.type != StepType.TAP)
             val ok = when (step.type) {
                 StepType.TAP -> node.click() || driver.tapAt(node.bounds.cx, node.bounds.cy)
                 StepType.LONG_PRESS -> node.longClick() || driver.longPressAt(node.bounds.cx, node.bounds.cy)
