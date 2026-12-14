@@ -2224,6 +2224,7 @@ When you finish a task, say so in one short sentence. If the user says stop or g
 
     private fun feedInstant(t: String) {
         if (app.latestPrefs.vaniFirst && !BlackoutOverlay.black && !addressed(userNow())) return
+        instant.arm()   // speech is flowing: spin the hot exec thread so the command starts the instant its words are complete
         instant.engine.add(t)
     }
 

@@ -137,6 +137,7 @@ class RealNode(private val n: AccessibilityNodeInfo, private val ctx: Context? =
         override fun onDestroy() { if (instance === this) instance = null; VaniHealth.stopped(this); super.onDestroy() }
         override fun onInterrupt() {}
         override fun onAccessibilityEvent(e: AccessibilityEvent) {
+            LiveDom.onEvent(this, e)   // Instant mode: keeps the screen index current (returns at once when Instant is off)
             val nowMs = System.currentTimeMillis()
             if (nowMs - lastBeatMs >= 30_000L) {
                 lastBeatMs = nowMs

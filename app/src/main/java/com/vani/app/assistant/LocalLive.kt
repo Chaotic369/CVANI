@@ -486,6 +486,7 @@ Tools: switch_mode(mode), vani_settings(action,key,value), window_manage(action,
         if (turnJob?.isActive != true) live.speechReplace("you", cleaned)
         if (!gatePassed) return
         val effective = if (app.latestPrefs.vaniFirst && !inBlackout) { VaniGate.strip(cleaned)?.ifBlank { return } ?: cleaned } else { VaniGate.strip(cleaned)?.ifBlank { cleaned } ?: cleaned }
+        live.instant.arm()
         live.instant.engine.set(effective)
     }
 
@@ -685,7 +686,7 @@ Tools: switch_mode(mode), vani_settings(action,key,value), window_manage(action,
                             }
 
                             // Instant mode: the stream runs every command the moment it is complete and the recogniser keeps listening.
-                            if (instantOn()) { live.instant.engine.set(effective); return }
+                            if (instantOn()) { live.instant.arm(); live.instant.engine.set(effective); return }
 
                             if (effective.endsWith(" and") || effective.endsWith(" then") || effective.contains(" and ") || effective.contains(" then ")) {
                                 return
@@ -1572,7 +1573,7 @@ Tools: switch_mode(mode), vani_settings(action,key,value), window_manage(action,
                 for ((idx, p) in parts.withIndex()) {
                     if (!active || mySeq != turnSeq) return
                     executeSingleLocal(p, silentRearm = idx < parts.lastIndex)
-                    if (idx < parts.lastIndex) delay(220L)
+                    if (idx < parts.lastIndex && !instantOn()) delay(220L)   // Instant mode never sleeps between steps
                 }
                 return
             }
@@ -1630,6 +1631,17 @@ Tools: switch_mode(mode), vani_settings(action,key,value), window_manage(action,
                 dispatch(intent, text, if (offlineOnly) null else "Local model is still loading.")
             }
             return
+        }
+
+        // 5a. Instant mode: ONE Gemini call plans the whole task as an opcode line and the phone runs it as a batch
+        //     (instead of: call a tool, wait for the result and the screen, call the next). Falls through to the normal turn when the
+        //     sentence is not a phone task or the plan was not fully understood.
+        if (instantOn()) {
+            when (val r = FastLane.planAndRun(app, norm)) {
+                FastLane.BatchResult.Done -> { logBrain("opcode", "one-call batch", text); confirmQuietly("Done."); return }
+                is FastLane.BatchResult.Stopped -> { logBrain("opcode", "stopped at ${r.step}/${r.of}: ${r.why}", text); say("I stopped at step ${r.step}: ${r.why}.", false); return }
+                FastLane.BatchResult.NotPlanned -> {}
+            }
         }
 
         logBrain("gemini", "", text)

@@ -1,7 +1,9 @@
 package com.vani.app.assistant
 
 import com.vani.app.VaniApp
+import com.vani.app.executor.HotPath
 import com.vani.app.executor.InstantMode
+import com.vani.app.executor.LiveDom
 import com.vani.app.executor.VaniAccessibilityService
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
@@ -42,15 +44,26 @@ class InstantDriver(private val app: VaniApp, private val live: LiveSession) {
 
     fun on(): Boolean = InstantControls.instantOn(app)
 
+    /**
+     * Speech has started (or the text grew): spin the hot thread so the command starts the instant its words are complete.
+     * O(1) and a no-op while armed or cooling down. Call it from every place that feeds the engine.
+     */
+    fun arm() { if (worker?.isActive == true) HotPath.arm(app) }
+
     fun start() {
         if (worker?.isActive == true) return
-        worker = live.scope.launch(Dispatchers.Default) {
+        // The fast pipeline: hot thread pre-started, screen index live, phrase table compiled. Nothing here waits for a command.
+        HotPath.warm()
+        VaniAccessibilityService.instance?.let { LiveDom.begin(it) }
+        live.scope.launch(Dispatchers.Default) { runCatching { InstantTable.build() } }
+        worker = live.scope.launch(HotPath.dispatcher) {
             for (s in queue) { val ok = try { InstantMode.around { runCatching { run(s) }.getOrDefault(false) } } finally { pending.decrementAndGet() }; WordTimer.action(if (ok) "done" else "failed", s.toString().take(60)); onDone?.invoke(s, ok); if (ok) Beep.ack(live.scope) }
         }
     }
 
     fun stop() {
         worker?.cancel(); worker = null
+        LiveDom.end(VaniAccessibilityService.instance)
         while (queue.tryReceive().isSuccess) { }
         pending.set(0)
         engine.reset()
@@ -67,7 +80,13 @@ class InstantDriver(private val app: VaniApp, private val live: LiveSession) {
         return ok && !note.contains("NOT confirmed", true) && !note.startsWith("UNCONFIRMED", true) && !note.startsWith("FAILED", true)
     }
 
-    private suspend fun run(s: InstantStep): Boolean = when (s) {
+    /** Hot reflexes first (no lock, no screen read, no settle, no verification pass); the careful guarded path only when a reflex declines. */
+    private suspend fun run(s: InstantStep): Boolean {
+        if (s is InstantStep.Ctl) FastLane.control(app, s.control.tool, s.control.args)?.let { return it }
+        return runCareful(s)
+    }
+
+    private suspend fun runCareful(s: InstantStep): Boolean = when (s) {
         is InstantStep.Open -> {
             lastPkg = s.app.packageName; lastPkgAt = System.currentTimeMillis()
             if (!live.isOffScreen() && InstantControls.launch(app, s.app.packageName)) true
