@@ -78,7 +78,7 @@ interface ScreenDriver {
         suspend fun launchAlt(packageName: String): Boolean = false
         suspend fun pause(ms: Long)
         /** Fixed settle pause after an action. Turbo mode shortens it; polling loops and explicit Wait steps keep using [pause]. */
-        suspend fun settle(ms: Long) = pause(ms)
+        suspend fun settle(ms: Long) { if (!InstantMode.noWait()) pause(ms) }
         /** Turbo steps: skip the wait-for-screen-to-go-still after each action. */
         val turbo: Boolean get() = false
         /** Timestamp of the last external accessibility UI event (0 if unavailable). */

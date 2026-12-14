@@ -29,7 +29,8 @@ class InstantDriver(private val app: VaniApp, private val live: LiveSession) {
     private val pending = AtomicInteger(0)
     fun busy(): Boolean = pending.get() > 0
     /** Waits until every queued command has finished (or [maxMs] passes). Used before ending a session so the last taps are not dropped. */
-    suspend fun drain(maxMs: Long = 8000L) { val t0 = System.currentTimeMillis(); while (busy() && System.currentTimeMillis() - t0 < maxMs) kotlinx.coroutines.delay(60) }
+    suspend fun drain(maxMs: Long = 8000L) { val t0 = System.currentTimeMillis(); while (busy() && System.currentTimeMillis() - t0 < maxMs) kotlinx.coroutines.delay(5) }   // a join at the end of a session, never between two actions
+    private companion object { val SCREEN_TOOLS = setOf("tap_element", "scroll", "type_text", "set_text", "press_key", "select_text", "clipboard", "pinch") }
     @Volatile private var lastPkg: String? = null
     @Volatile private var lastPkgAt = 0L
 
@@ -53,6 +54,7 @@ class InstantDriver(private val app: VaniApp, private val live: LiveSession) {
     fun start() {
         if (worker?.isActive == true) return
         // The fast pipeline: hot thread pre-started, screen index live, phrase table compiled. Nothing here waits for a command.
+        InstantMode.live = true   // from here on no fixed settle / pause runs after any action (see InstantMode.noWait)
         HotPath.warm()
         VaniAccessibilityService.instance?.let { LiveDom.begin(it) }
         live.scope.launch(Dispatchers.Default) { runCatching { InstantTable.build() } }
@@ -62,6 +64,7 @@ class InstantDriver(private val app: VaniApp, private val live: LiveSession) {
     }
 
     fun stop() {
+        InstantMode.live = false
         worker?.cancel(); worker = null
         LiveDom.end(VaniAccessibilityService.instance)
         while (queue.tryReceive().isSuccess) { }
@@ -76,14 +79,29 @@ class InstantDriver(private val app: VaniApp, private val live: LiveSession) {
 
     private suspend fun tool(name: String, args: JsonObject): Boolean {
         val (ok, note) = live.runLocalTool(name, args)
-        // "NOT confirmed" / UNCONFIRMED means the screen did not react: never report that as done.
-        return ok && !note.contains("NOT confirmed", true) && !note.startsWith("UNCONFIRMED", true) && !note.startsWith("FAILED", true)
+        // Instant dispatches and moves on: read-back / "did the screen change" checks are skipped (InstantMode.noWait), so only a real FAILED is a failure.
+        return ok && !note.startsWith("FAILED", true)
     }
 
     /** Hot reflexes first (no lock, no screen read, no settle, no verification pass); the careful guarded path only when a reflex declines. */
     private suspend fun run(s: InstantStep): Boolean {
+        readyFor(s)
         if (s is InstantStep.Ctl) FastLane.control(app, s.control.tool, s.control.args)?.let { return it }
         return runCareful(s)
+    }
+
+    /**
+     * Multi-step sentences ("open youtube and scroll down", "open settings then tap wifi"): a step that works on the screen must not run
+     * on the screen of the app we just left. This is NOT a sleep: it returns the instant the opened app's tree is in the live index
+     * (usually already true), and gives up after 1.5 s so a refused launch never stalls the queue.
+     */
+    private suspend fun readyFor(s: InstantStep) {
+        val pkg = lastPkg ?: return
+        if (System.currentTimeMillis() - lastPkgAt > 4_000L) return
+        if (s !is InstantStep.Ctl || s.control.tool !in SCREEN_TOOLS) return
+        val svc = VaniAccessibilityService.instance ?: return
+        LiveDom.await(svc, 1500L) { it.pkg == pkg && it.nodes.size > 2 }
+        lastPkgAt = 0L
     }
 
     private suspend fun runCareful(s: InstantStep): Boolean = when (s) {

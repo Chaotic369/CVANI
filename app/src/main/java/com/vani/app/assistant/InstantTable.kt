@@ -32,6 +32,8 @@ object InstantTable {
         }
         for (n in NAMES) { for (t in ON) add(t.format(n)); for (t in OFF) add(t.format(n)) }
         for (p in FIXED) add(p)
+        // SelfPatch's reflex phrase sets (Hinglish / Hindi nav, scroll, volume, brightness, media, clipboard): additive, never replace the above.
+        for ((k, v) in ReflexPhrases.table({ StreamText.words(it) })) if (!m.containsKey(k)) m[k] = v
         table = m
     }
 

@@ -168,7 +168,8 @@ object Messaging {
         var waited = 0L
         while (waited < ms) {
             if (drv.currentPackage() == pkg) return true
-            delay(250); waited += 250
+            val step = if (com.vani.app.executor.InstantMode.noWait()) 25L else 250L   // the poll interval only; it returns the moment the app is in front
+            delay(step); waited += step
         }
         return false
     }

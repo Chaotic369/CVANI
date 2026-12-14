@@ -248,7 +248,7 @@ object SystemControl {
                 val n = NotificationCleaner.instance
                 if (n == null) { start(ctx, Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)); throw StepFailure("Vani needs Notification access to clear notifications. I opened that page; tell the user to switch Vani on, then retry.") }
                 val before = n.activeNotifications.size
-                n.cancelAllNotifications(); delay(300)
+                n.cancelAllNotifications(); if (!InstantMode.noWait()) delay(300)
                 val left = n.activeNotifications.size
                 if (left == 0) "Cleared $before notifications." else "Cleared ${before - left} of $before; $left ongoing ones cannot be dismissed."
             }

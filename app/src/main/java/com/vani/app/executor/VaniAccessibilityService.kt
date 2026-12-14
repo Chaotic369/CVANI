@@ -443,7 +443,7 @@ class RealNode(private val n: AccessibilityNodeInfo, private val ctx: Context? =
         }
         override suspend fun pause(ms: Long) = delay(ms)
         override val turbo: Boolean get() = VaniApp.get(this@VaniAccessibilityService).latestPrefs.turboSteps
-        override suspend fun settle(ms: Long) = if (turbo) delay((ms / 5).coerceAtLeast(20)) else delay((ms * 7 / 10).coerceAtLeast(20))
+        override suspend fun settle(ms: Long) { if (InstantMode.noWait()) return; if (turbo) delay((ms / 5).coerceAtLeast(20)) else delay((ms * 7 / 10).coerceAtLeast(20)) }
 
         override suspend fun submit(): Boolean {
             val root = rootInActiveWindow ?: return tapKeyboardAction()

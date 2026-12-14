@@ -41,7 +41,7 @@ object FastLane {
         if (RuleGuard.blocked(app.settings.userRulesCache, call) != null) return null   // the normal path says why
         val ok: Boolean? = when (tool) {
             "global_action" -> global(svc, args["action"].orEmpty())
-            "press_key" -> when (args["key"]?.uppercase()) { "BACK" -> global(svc, "back"); "HOME" -> global(svc, "home"); "RECENTS" -> global(svc, "recents"); else -> null }
+            "press_key" -> when (args["key"]?.uppercase()) { "BACK" -> global(svc, "back"); "HOME" -> global(svc, "home"); "RECENTS" -> global(svc, "recents"); "ENTER", "SEARCH" -> svc.driver().submit(); else -> null }
             "scroll" -> if (args.keys.any { it in SCROLL_EXTRAS }) null else scroll(svc, args["direction"].orEmpty())
             "tap_element" -> if (args["doubleTap"] == "true") null else tap(svc, args["query"].orEmpty())
             "system_action" -> system(svc, args)

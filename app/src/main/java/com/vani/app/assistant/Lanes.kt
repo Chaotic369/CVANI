@@ -248,6 +248,7 @@ class LaneEngine(
     private fun laneDriver(d: ScreenDriver, profile: LaneProfile): ScreenDriver = object : ScreenDriver by d {
         override val turbo: Boolean get() = false
         override suspend fun settle(ms: Long) {
+            if (com.vani.app.executor.InstantMode.noWait()) return   // Instant: no fixed pause after any action
             val capped = if (profile.fast) minOf(ms, profile.pauseCapMs) else ms * 7 / 10
             if (capped > 0L) d.pause(capped)
         }

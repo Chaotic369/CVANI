@@ -465,6 +465,7 @@ class StepExecutor(
         private set
 
     private suspend fun settleWait(maxMs: Long = 900) {
+        if (InstantMode.noWait()) { lastSettleNote = null; return }   // Instant: act on the next step at once, no wait for the screen to go still
         val cap = when {
             laneProfile == null -> maxMs
             maxMs <= 900L -> minOf(maxMs, laneProfile.settleMaxMs)
@@ -1102,6 +1103,7 @@ class StepExecutor(
 
     /** Waits until two reads 60 ms apart agree, so the scroll animation has really ended (max [maxMs]). Uses real pauses, never the turbo shortcut. */
     private suspend fun scrollSettle(maxMs: Long = 700) {
+        if (InstantMode.noWait()) return
         var prev = driver.root()?.signature(); var waited = 0L; var calm = 0
         while (waited < maxMs) {
             currentCoroutineContext().ensureActive()
