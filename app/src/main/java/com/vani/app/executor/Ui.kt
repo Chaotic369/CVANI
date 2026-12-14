@@ -66,6 +66,8 @@ interface ScreenDriver {
     suspend fun currentPackage(): String?
     suspend fun screenSize(): Pair<Int, Int>
     suspend fun tapAt(x: Int, y: Int): Boolean
+    /** Shows a short marker where Vani touches (x, y in pixels). Default: nothing. Used for node clicks that have no gesture of their own. */
+    fun mark(x: Int, y: Int, long: Boolean = false) {}
         suspend fun doubleTapAt(x: Int, y: Int): Boolean = tapAt(x, y) && tapAt(x, y)
         suspend fun longPressAt(x: Int, y: Int): Boolean
         suspend fun holdAt(x: Int, y: Int, durationMs: Long = 700): Boolean = longPressAt(x, y)

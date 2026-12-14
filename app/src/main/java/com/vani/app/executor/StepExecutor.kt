@@ -171,12 +171,22 @@ class StepExecutor(
             try {
                 lastTap = null
                 nextUp = steps.getOrNull(idx + 1)?.let { InputTemplate.apply(it, vars) }?.target
-                val note = runStep(
+                val evBeforeStep = driver.lastUiEventMs()
+                var note = runStep(
                     step = step,
                     vars = vars,
                     onSetSkipNext = { nextSkip -> skipNextOnFalse = nextSkip },
                     onSetErrorPolicy = { policy -> errorPolicy = policy },
                 )
+                // The LAST tap of a run is the one nobody checks afterwards. If it says "NOT confirmed" and the screen did not send a single
+                // event since, the touch was dropped (screen was mid-transition): press once more, then report honestly.
+                val lastAction = loopEnd.isEmpty() && steps.drop(idx + 1).none { it.type != StepType.END && it.type != StepType.END_IF && it.type != StepType.ELSE && it.type != StepType.SET_VAR }
+                if (lastAction && step.type == StepType.TAP && step.toggleOn == null && !step.mode.equals("double", true) &&
+                    note.contains("NOT confirmed") && evBeforeStep > 0L && driver.lastUiEventMs() == evBeforeStep) {
+                    driver.settle(250)
+                    note = runStep(step = step, vars = vars, onSetSkipNext = { nextSkip -> skipNextOnFalse = nextSkip }, onSetErrorPolicy = { policy -> errorPolicy = policy }) + " (last tap repeated once: the first one did nothing)"
+                    if (note.contains("NOT confirmed")) throw StepFailure("The last tap (${step.target?.describe() ?: "tap"}) did nothing, even after a second try, so the task is NOT finished.", acted = true)
+                }
                 // F15: a skipped step caused nothing, so there is no learned result to wait for.
                 val skipped = note.startsWith(AlreadyDone.PREFIX)
                 val want = step.pkgAfter.takeUnless { skipped }
@@ -206,7 +216,7 @@ class StepExecutor(
                 // F14: a web step learned with a picture of its result (used when there is no expected text).
                 val pic = step.thumb.takeUnless { skipped }
                 val at = lastTap
-                if (!pic.isNullOrBlank() && exp.isNullOrBlank() && at != null) {
+                if (!pic.isNullOrBlank() && exp.isNullOrBlank() && at != null && !InstantMode.noVision()) {
                     var now = driver.regionThumb(at.first, at.second); var waited = 0L
                     while ((now == null || !RegionThumb.same(now, pic)) && waited < postLimit) {
                         driver.pause(thumbPoll); waited += thumbPoll; now = driver.regionThumb(at.first, at.second)
@@ -547,6 +557,7 @@ class StepExecutor(
             val (ax, ay) = TapPlan.aim(rootNow, m, screen, kbBefore)
             SpeedLog.measure(SpeedLog.Stage.HIT_TEST, { r: String? -> if (r != null) "BLOCKED" else null }) { TapPlan.hitTest(rootNow, step.target, m, ax, ay, screen) }?.let { throw StepFailure(it) }
             val tGesture = System.nanoTime()
+            if (step.type == StepType.TAP && !isDouble) driver.mark(ax, ay)   // gestures mark themselves; this one covers node clicks (the driver ignores the repeat)
             val nodeFirst = step.type == StepType.TAP && !isDouble && TapPlan.method(isWebUi, m) == TapPlan.Method.NODE_CLICK
             var viaNodeFirst = false
             var usedNodeClick = false
@@ -1036,6 +1047,7 @@ class StepExecutor(
         val (w, h) = driver.screenSize()
         val node = m.node?.takeIf { it.bounds.r > it.bounds.l }
         val onScreen = m.x in 1 until w && m.y in 1 until h
+        if (!onScreen && node != null) driver.mark(node.bounds.cx.coerceIn(1, w - 1), node.bounds.cy.coerceIn(1, h - 1))
         return if (onScreen) driver.tapAt(m.x, m.y) || (node?.click() ?: false) else (node?.click() ?: false)
     }
 
@@ -1379,7 +1391,14 @@ class StepExecutor(
         if (hasSemantic) {
             val readLabel = t.text?.takeIf { it.isNotBlank() } ?: t.contentDesc?.takeIf { it.isNotBlank() }
             val found = try {
-                waitForScreen(step.timeoutMs) { root -> NodeFinder.find(root, t, driver.screenSize(), allowPosition = false) }
+                // Short first look; if the saved name is gone, try the renamed element at once instead of burning the whole timeout first.
+                val firstLook = if (step.timeoutMs > 900L) 500L else step.timeoutMs
+                var f = waitForScreen(firstLook) { root -> NodeFinder.find(root, t, driver.screenSize(), allowPosition = false) }
+                if (f == null && firstLook < step.timeoutMs && !hasVisibleLoader(driver.root())) {
+                    f = runCatching { SelfHeal.find(driver, step, strict) }.getOrNull()
+                }
+                if (f == null && firstLook < step.timeoutMs) f = waitForScreen(step.timeoutMs - firstLook) { root -> NodeFinder.find(root, t, driver.screenSize(), allowPosition = false) }
+                f
             } catch (e: ScreenUnreadable) {
                 // F1: no readable window. A screenshot may still show the label, unless Vani itself is in front or Fast lane forbids OCR.
                 if (ocrAllowed && !e.vaniInFront && readLabel != null) driver.ocrFind(readLabel)?.let { (x, y) -> return Match(null, x, y, "on-screen text (OCR)") }

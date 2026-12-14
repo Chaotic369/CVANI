@@ -1,7 +1,9 @@
 package com.vani.app.assistant
 
 import com.vani.app.VaniApp
+import com.vani.app.executor.InstantMode
 import com.vani.app.executor.VaniAccessibilityService
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
@@ -21,6 +23,11 @@ import kotlinx.serialization.json.put
 class InstantDriver(private val app: VaniApp, private val live: LiveSession) {
     private val queue = Channel<InstantStep>(Channel.UNLIMITED)
     private var worker: Job? = null
+    /** Commands found but not finished (queued or running). The session must not end, and nobody may say "done", while this is above 0. */
+    private val pending = AtomicInteger(0)
+    fun busy(): Boolean = pending.get() > 0
+    /** Waits until every queued command has finished (or [maxMs] passes). Used before ending a session so the last taps are not dropped. */
+    suspend fun drain(maxMs: Long = 8000L) { val t0 = System.currentTimeMillis(); while (busy() && System.currentTimeMillis() - t0 < maxMs) kotlinx.coroutines.delay(60) }
     @Volatile private var lastPkg: String? = null
     @Volatile private var lastPkgAt = 0L
 
@@ -29,7 +36,7 @@ class InstantDriver(private val app: VaniApp, private val live: LiveSession) {
     /** Called after a step ran, with the tool name and arguments it is equivalent to (Gemini mode uses it to answer the model's duplicate tool call). */
     @Volatile var onDone: ((InstantStep, Boolean) -> Unit)? = null
 
-    val engine = StreamEngine(InstantGrammar { lexicon() }) { step -> WordTimer.action("matched", step.toString().take(60)); onFound?.invoke(step); queue.trySend(step) }
+    val engine = StreamEngine(InstantGrammar { lexicon() }) { step -> WordTimer.action("matched", step.toString().take(60)); onFound?.invoke(step); pending.incrementAndGet(); queue.trySend(step) }
 
     private fun lexicon(): Lexicon = InstantControls.lexicon(app, app.repo.appsNow(), app.repo.actionsNow())
 
@@ -38,13 +45,14 @@ class InstantDriver(private val app: VaniApp, private val live: LiveSession) {
     fun start() {
         if (worker?.isActive == true) return
         worker = live.scope.launch(Dispatchers.Default) {
-            for (s in queue) { val ok = runCatching { run(s) }.getOrDefault(false); WordTimer.action(if (ok) "done" else "failed", s.toString().take(60)); onDone?.invoke(s, ok); if (ok) Beep.ack(live.scope) }
+            for (s in queue) { val ok = try { InstantMode.around { runCatching { run(s) }.getOrDefault(false) } } finally { pending.decrementAndGet() }; WordTimer.action(if (ok) "done" else "failed", s.toString().take(60)); onDone?.invoke(s, ok); if (ok) Beep.ack(live.scope) }
         }
     }
 
     fun stop() {
         worker?.cancel(); worker = null
         while (queue.tryReceive().isSuccess) { }
+        pending.set(0)
         engine.reset()
     }
 
@@ -53,7 +61,11 @@ class InstantDriver(private val app: VaniApp, private val live: LiveSession) {
         return runCatching { VaniAccessibilityService.instance?.rootInActiveWindow?.packageName?.toString() }.getOrNull()
     }
 
-    private suspend fun tool(name: String, args: JsonObject): Boolean = live.runLocalTool(name, args).first
+    private suspend fun tool(name: String, args: JsonObject): Boolean {
+        val (ok, note) = live.runLocalTool(name, args)
+        // "NOT confirmed" / UNCONFIRMED means the screen did not react: never report that as done.
+        return ok && !note.contains("NOT confirmed", true) && !note.startsWith("UNCONFIRMED", true) && !note.startsWith("FAILED", true)
+    }
 
     private suspend fun run(s: InstantStep): Boolean = when (s) {
         is InstantStep.Open -> {
