@@ -833,7 +833,7 @@ When you finish a task, say so in one short sentence. If the user says stop or g
         putJsonObject("setup") {
             put("model", "models/$liveModel")
             putJsonObject("generationConfig") { putJsonArray("responseModalities") { add("AUDIO") }; putJsonObject("speechConfig") { putJsonObject("voiceConfig") { putJsonObject("prebuiltVoiceConfig") { put("voiceName", app.latestPrefs.liveVoice) } } } }
-            putJsonObject("systemInstruction") { putJsonArray("parts") { addJsonObject { put("text", SYSTEM + policy + wakeRule + userMemoryNote() + ContactBook.note(app) + InstantControls.note(app) + (if (InstantControls.instantOn(app)) instantPrompt else "") + (if (catalog.isNotBlank()) "\n\nSaved skills:\n$catalog" else "\n\nSaved skills: none yet.") + (if (recent.isNotBlank()) "\n\nRecent tasks (memory from earlier sessions, newest first):\n$recent" else "")) } } }
+            putJsonObject("systemInstruction") { putJsonArray("parts") { addJsonObject { put("text", SYSTEM + "\n\nSCRIPT: speak, write and type only in English or Hinglish using Latin letters. Never use Devanagari unless the user explicitly asks for it." + policy + wakeRule + userMemoryNote() + ContactBook.note(app) + InstantControls.note(app) + (if (InstantControls.instantOn(app)) instantPrompt else "") + (if (catalog.isNotBlank()) "\n\nSaved skills:\n$catalog" else "\n\nSaved skills: none yet.") + (if (recent.isNotBlank()) "\n\nRecent tasks (memory from earlier sessions, newest first):\n$recent" else "")) } } }
             putJsonObject("contextWindowCompression") { putJsonObject("slidingWindow") {} }
             if (fastVad) putJsonObject("realtimeInputConfig") {
                 // The "Silence before action" setting decides when the model answers: Instant = 50 ms, otherwise at least 0.5 s.
@@ -1013,7 +1013,7 @@ When you finish a task, say so in one short sentence. If the user says stop or g
         if (!active.value) return
         runCatching {
             val o = Json.parseToJsonElement(raw).jsonObject
-            if (o.containsKey("setupComplete")) { retries = 0; onReady(); return@runCatching }
+            if (o.containsKey("setupComplete")) { retries = 0; SongPlay.warm(); onReady(); return@runCatching }
             val calls = (o["toolCall"] as? JsonObject)?.get("functionCalls") as? JsonArray
             if (calls != null) {
                 instantEnd(); clearPlayback(); toolsRunning++
@@ -2153,7 +2153,7 @@ When you finish a task, say so in one short sentence. If the user says stop or g
     private suspend fun runCalls(calls: JsonArray) {
         if (lastKind == "you") { flushSpeech() }
         if (lastUserText.isNotBlank()) fireRule(lastUserText)
-        if (suppressing() && !instantStream) {   // the phone already ran this sentence from the transcript: answer the model without running anything twice (a "toggle" would flip back)
+        if (suppressing() && (!instantStream || System.currentTimeMillis() < songUntil)) {   // the phone already ran this sentence from the transcript: answer the model without running anything twice (a "toggle" would flip back)
             val msg = buildJsonObject {
                 putJsonObject("toolResponse") {
                     putJsonArray("functionResponses") {
@@ -2258,11 +2258,12 @@ When you finish a task, say so in one short sentence. If the user says stop or g
             flushSpeech()
         }
         lastKind = kind; buf.append(t)
+        val song = kind == "you" && !localMode && songFromLive(buf.toString())
         if (kind == "you") { speechSeq++; if (InstantSteps.isStop(buf.toString())) stopSeq++ }
         if (kind == "you" && VaniGate.strip(buf.toString()) != null) askedAt = System.currentTimeMillis()
-        if (kind == "you" && instantStream) feedInstant(t)
-        else if (kind == "you" && chain) chainFeed(t)
-        if (kind == "you" && !localMode && !chain && !fastDone) {
+        if (!song && kind == "you" && instantStream) feedInstant(t)
+        else if (!song && kind == "you" && chain) chainFeed(t)
+        if (!song && kind == "you" && !localMode && !chain && !fastDone) {
             // Gemini's transcript is accurate: once it has stopped growing for a moment and is plainly "open <app>" or a phone control
             // (volume, flashlight, home...), run it now instead of waiting for the model to answer.
             fastJob?.cancel()
@@ -2271,8 +2272,8 @@ When you finish a task, say so in one short sentence. If the user says stop or g
             }
         }
         app.overlay.setLiveMode(if (kind == "you") OverlayManager.ORB_LISTENING else OverlayManager.ORB_SPEAKING)
-        if (kind == "you" && captioner?.live() != true) app.overlay.updateLive((if (kind == "you") "You: " else "Vani: ") + buf.toString().trim().takeLast(110))
-        publish(LiveEntry(System.currentTimeMillis(), kind, com.vani.app.data.Redact.text(buf.toString().trim())))
+        if (kind == "you" && captioner?.live() != true) app.overlay.updateLive((if (kind == "you") "You: " else "Vani: ") + Roman.of(buf.toString().trim()).takeLast(110))
+        publish(LiveEntry(System.currentTimeMillis(), kind, com.vani.app.data.Redact.text(Roman.of(buf.toString().trim()))))
     }
 
     /** Like addSpeech, but [full] replaces the line instead of being appended (the local recognizer revises its whole partial text). */
@@ -2283,6 +2284,33 @@ When you finish a task, say so in one short sentence. If the user says stop or g
         app.overlay.updateLive((if (kind == "you") "You: " else "Vani: ") + full.trim().takeLast(110))
         publish(LiveEntry(System.currentTimeMillis(), kind, com.vani.app.data.Redact.text(full.trim())))
         // LocalLive handles its own fast-path dispatch; avoid racing tryInstant() here.
+    }
+
+    private var songJob: kotlinx.coroutines.Job? = null
+    @Volatile private var songUntil = 0L
+
+    /** Gemini Live sends no "final" for user speech: play once the transcript has stopped growing. */
+    private fun songFromLive(heard: String): Boolean {
+        if (gating() && !addressed(heard)) return false
+        val said = (VaniGate.strip(heard) ?: heard).trim()
+        val q = SongPlay.query(said)
+        if (q == null) {
+            // The sentence turned into something else: hand it back to the model.
+            if (songJob?.isActive == true) { songJob?.cancel(); songUntil = 0L; suppressUntil = 0L }
+            return false
+        }
+        songJob?.cancel(); fastJob?.cancel(); instant.engine.reset()
+        armSuppress(); clearPlayback()
+        songUntil = System.currentTimeMillis() + SUPPRESS_MS
+        SongPlay.prefetch(app, said)
+        songJob = scope.launch {
+            delay(600)
+            if (!active.value) return@launch
+            armSuppress(); clearPlayback(); muteTurn = true
+            songUntil = System.currentTimeMillis() + SUPPRESS_MS
+            if (SongPlay.play(app, q)) ack()
+        }
+        return true
     }
 
     private fun feedInstant(t: String) {
@@ -2581,7 +2609,7 @@ When you finish a task, say so in one short sentence. If the user says stop or g
     }
 
     internal fun addEntry(kind: String, text: String, ok: Boolean = true) {
-        val e = LiveEntry(System.currentTimeMillis(), kind, com.vani.app.data.Redact.text(text).take(500), ok)
+        val e = LiveEntry(System.currentTimeMillis(), kind, com.vani.app.data.Redact.text(Roman.of(text)).take(500), ok)
         if (kind == "you" && entries.lastOrNull { it.kind != "info" }?.kind != "you") com.vani.app.data.SpeedLog.beginRun(if (localMode) "local" else "gemini", text)   // F18: a new request = a new timing run
         if (kind != "info") { display += e; while (display.size > 300) display.removeAt(0); publish() }
         entries += e

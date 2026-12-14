@@ -521,6 +521,7 @@ Tools: switch_mode(mode), vani_settings(action,key,value), window_manage(action,
                 recognizer = SpeechRecognizer.createSpeechRecognizer(app).apply {
                     setRecognitionListener(object : RecognitionListener {
                         override fun onReadyForSpeech(params: Bundle?) {
+                            SongPlay.warm()
                             mainHandler.removeCallbacks(sttWatchdog)
                             live.micOn.value = true
                             if (!isSpeaking) {
@@ -642,6 +643,10 @@ Tools: switch_mode(mode), vani_settings(action,key,value), window_manage(action,
 
                             val cleaned = rescueFastCommand(normalizeCmd(stripEchoPrefix(text, isFinal = false)))
                             if (cleaned.isEmpty()) return
+
+                            if (!isSpeaking && (!app.latestPrefs.vaniFirst || VaniGate.strip(cleaned) != null)) {
+                                SongPlay.prefetch(app, VaniGate.strip(cleaned) ?: cleaned)
+                            }
 
                             val inBlackout = com.vani.app.executor.BlackoutOverlay.black
                             val isStop = STOP.matches(cleaned)
@@ -1556,6 +1561,13 @@ Tools: switch_mode(mode), vani_settings(action,key,value), window_manage(action,
         if (tryWindowCommand(norm)) return
         if (tryTimerOrBlackoutCommand(norm)) return
         if (tryTodoCommand(norm, text)) return
+
+        // "play X": open the top video directly
+        SongPlay.query(norm)?.let { q ->
+            logBrain("rules", "play song", text)
+            if (SongPlay.play(app, q)) confirmQuietly("Playing $q.") else say("Could not open YouTube.", false)
+            return
+        }
 
         // 1. Compound local command chaining ("flash on and open camera", "volume up then go home")
         val parts = norm.split(Regex("\\s+(?:and then|then|and)\\s+")).map { it.trim() }.filter { it.isNotEmpty() }
