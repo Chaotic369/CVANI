@@ -527,6 +527,10 @@
           "type": "STRING",
           "description": "Values for its inputs as name=value;name2=value2"
         },
+        "from": {
+          "type": "NUMBER",
+          "description": "Resume from this step number, only when a failed result told you to"
+        },
         "confirmed": {
           "type": "BOOLEAN",
           "description": "true only after the user confirmed a risky skill out loud"

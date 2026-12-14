@@ -80,6 +80,8 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch { app.controller.state.map { bridge.assistantJson(it) }.distinctUntilChanged().collect { bridge.emit("assistant", it) } }
+                // The window behind the page (status / navigation bar areas) follows the Vani theme live, not the phone's dark mode.
+                launch { app.settings.prefs.map { pr -> runCatching { org.json.JSONObject(pr.widgets.ifBlank { "{}" }).let { it.optBoolean("appDark", it.optBoolean("bdark", false)) } }.getOrDefault(false) }.distinctUntilChanged().collect { applyChrome(it) } }
                 launch { app.recorder.review.collect { pkg -> if (pkg != null) { bridge.emit("recording", bridge.recordingJson(pkg)); app.recorder.review.value = null } } }
                                 launch { app.live.active.collect { bridge.emit("live", kotlinx.serialization.json.JsonPrimitive(it)) } }
                 launch { app.live.micOn.collect { bridge.emit("liveMic", kotlinx.serialization.json.JsonPrimitive(it)) } }
@@ -89,6 +91,16 @@ class MainActivity : ComponentActivity() {
             }
         }
         handleIntent(intent)
+    }
+
+    /** Paints everything behind the web page for the Vani theme (black / white). */
+    private fun applyChrome(dark: Boolean) {
+        val c = if (dark) Color.BLACK else Color.WHITE
+        window.decorView.setBackgroundColor(c)
+        if (::web.isInitialized) web.setBackgroundColor(c)
+        val ic = WindowCompat.getInsetsController(window, window.decorView)
+        ic.isAppearanceLightStatusBars = !dark
+        ic.isAppearanceLightNavigationBars = !dark
     }
 
     fun loadUi() { if (customUi.exists()) web.loadUrl("file://" + customUi.absolutePath) else web.loadUrl("file:///android_asset/ui/index.html") }

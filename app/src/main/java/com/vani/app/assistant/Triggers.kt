@@ -293,6 +293,14 @@ When you finish a task, say so in one short sentence. If the user says stop or g
     private var fastDone = false
     @Volatile private var lastUserText = ""
     @Volatile private var toolsRunning = 0
+    /** Counts spoken "stop"s; a running batch or retry loop quits when it changes. */
+    @Volatile private var stopSeq = 0
+    /** Counts pieces of the user's transcript, to tell a real interruption from a noise or a short pause. */
+    @Volatile private var speechSeq = 0
+    private val cancelledCalls: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    /** Instant mode: results the model never saw (its call was cancelled), by tool + args, so the same call is not run twice. */
+    private val unseen = java.util.concurrent.ConcurrentHashMap<String, Pair<Res, Long>>()
+    private val instantPrompt = "\n\nINSTANT MODE: be as fast as possible, say nothing between steps, and keep going until the whole request is done or the user says stop. The phone itself already runs spoken phone controls, app opening and saved actions; you do everything else. At EVERY step use the fastest way first (a saved skill or deep link or direct control before tapping, tap_node before searching by text). The moment a fast way fails, do that step yourself another way, then go back to the fastest way for the next step. If a skill stops at a step, do only that step and call run_skill again with the from number you are given."
     @Volatile internal var askedAt = 0L
     @Volatile private var payAskedAt = 0L
     @Volatile private var payApprovedUntil = 0L
@@ -489,7 +497,14 @@ When you finish a task, say so in one short sentence. If the user says stop or g
     }
 
     /** Full programmatic voice control over EVERY Vani app, overlay, widget, timer, transcription, and blackout setting. */
+    /** Runs a settings change, then tells the in-app screens to reload so colours and theme change live (overlay and blackout follow the saved prefs on their own). */
     internal suspend fun handleVaniSetting(action: String, rawKey: String, rawValue: String): String {
+        val res = handleVaniSettingImpl(action, rawKey, rawValue)
+        if (action == "set") runCatching { AppVoice.syncUi() }
+        return res
+    }
+
+    internal suspend fun handleVaniSettingImpl(action: String, rawKey: String, rawValue: String): String {
         val s = app.settings
         val p = s.prefsNow()
         val wObj = runCatching { org.json.JSONObject(p.widgets.ifBlank { "{}" }) }.getOrDefault(org.json.JSONObject())
@@ -818,16 +833,15 @@ When you finish a task, say so in one short sentence. If the user says stop or g
         putJsonObject("setup") {
             put("model", "models/$liveModel")
             putJsonObject("generationConfig") { putJsonArray("responseModalities") { add("AUDIO") }; putJsonObject("speechConfig") { putJsonObject("voiceConfig") { putJsonObject("prebuiltVoiceConfig") { put("voiceName", app.latestPrefs.liveVoice) } } } }
-            putJsonObject("systemInstruction") { putJsonArray("parts") { addJsonObject { put("text", SYSTEM + policy + wakeRule + userMemoryNote() + ContactBook.note(app) + InstantControls.note(app) + (if (catalog.isNotBlank()) "\n\nSaved skills:\n$catalog" else "\n\nSaved skills: none yet.") + (if (recent.isNotBlank()) "\n\nRecent tasks (memory from earlier sessions, newest first):\n$recent" else "")) } } }
+            putJsonObject("systemInstruction") { putJsonArray("parts") { addJsonObject { put("text", SYSTEM + policy + wakeRule + userMemoryNote() + ContactBook.note(app) + InstantControls.note(app) + (if (InstantControls.instantOn(app)) instantPrompt else "") + (if (catalog.isNotBlank()) "\n\nSaved skills:\n$catalog" else "\n\nSaved skills: none yet.") + (if (recent.isNotBlank()) "\n\nRecent tasks (memory from earlier sessions, newest first):\n$recent" else "")) } } }
             putJsonObject("contextWindowCompression") { putJsonObject("slidingWindow") {} }
             if (fastVad) putJsonObject("realtimeInputConfig") {
-                // The "Silence before action" setting decides when the model answers; 350 ms is the floor so words are not cut apart.
+                // The "Silence before action" setting decides when the model answers: Instant = 50 ms, otherwise at least 0.5 s.
                 putJsonObject("automaticActivityDetection") {
                     put("startOfSpeechSensitivity", "START_SENSITIVITY_HIGH")
                     put("endOfSpeechSensitivity", "END_SENSITIVITY_HIGH")
-                    put("prefixPaddingMs", 40)
-                    // "No wait" acts at once; otherwise follow the "Silence before action" setting, at least 0.5 s.
-                    put("silenceDurationMs", if (InstantControls.noWait(app)) 120 else maxOf(500, (app.latestPrefs.silenceSec * 1000).toInt()))
+                    put("prefixPaddingMs", if (InstantControls.instantOn(app)) 20 else 40)
+                    put("silenceDurationMs", if (InstantControls.instantOn(app)) 50 else maxOf(500, (app.latestPrefs.silenceSec * 1000).toInt()))
                 }
                 // The user can always interrupt, except in "only act when I say Vani" mode.
                 put("activityHandling", "START_OF_ACTIVITY_INTERRUPTS")
@@ -855,7 +869,7 @@ When you finish a task, say so in one short sentence. If the user says stop or g
                         decl("web_search", "Opens a web search in the default browser. NEVER invent results: read ONLY what visibly loads on the attached screen (call wait_until settled if still loading).", "query" to "Search query to look up", required = listOf("query")),
             decl("check_downloads", "Checks Downloads, Images and Videos on the phone to verify whether a file was actually downloaded recently. Always call this after tapping Download/Save before claiming a download succeeded.", "sinceSeconds" to "Look back this many seconds (default 120)", "query" to "Optional filename word to match"),
             decl("vani_timer", "Vani's own on-screen timer, stopwatch, and Home-style blackout screen. Every item on blackout mode can be hidden or shown and the layout auto-adjusts.",
-                            "op" to "timer, stopwatch, label, pause, resume, restart, blackout, blackout_off, blackout_white, blackout_black, solo_timer, hide_all, show_all, show_orb, hide_orb, show_timer, hide_timer, show_notes, hide_notes, show_stats, hide_stats, show_music, hide_music, show_hud, hide_hud, show_caption, hide_caption, or cancel", "seconds" to "Timer length in seconds", "label" to "Optional name shown above the time", required = listOf("op")),
+                            "op" to "timer, add_time, subtract_time, stopwatch, label, pause, resume, restart, blackout, blackout_off, blackout_white, blackout_black, solo_timer, hide_all, show_all, show_orb, hide_orb, show_timer, hide_timer, show_notes, hide_notes, show_stats, hide_stats, show_music, hide_music, show_hud, hide_hud, show_caption, hide_caption, or cancel", "seconds" to "Seconds: the timer length for op=timer, or only the amount to add or take off for add_time / subtract_time (\"add 2 minutes\" = 120). Never send the new total for add_time", "label" to "Optional name shown above the time", required = listOf("op")),
                         decl("read_screen", "Returns a fresh, settled copy of what is on screen. The screen is already attached to every tool result, so call this only when you have just done nothing else and need to re-check."),
             decl("end_session", "Ends the live session when the user says stop or goodbye."),
             decl("window_manage", "Controls split screen, floating freeform windows, swapping/shifting top & bottom apps, replacing an app in its split slot, opening an app in the bottom split, and saving/reopening split app pairs.",
@@ -921,7 +935,7 @@ When you finish a task, say so in one short sentence. If the user says stop or g
             decl("list_rules", "Lists all permanently remembered user rules and whether auto-PIN/pay is enabled."),
             decl("search_screen", "Takes a screenshot, reads the text on it and searches the most useful words on Google in Chrome. Leave query empty to search what is on screen; pass query only when the user names the words.",
                 "query" to "Optional words to search instead of the screen text"),
-            decl("set_theme_color", "Changes the accent colour of the Vani app (orb, glow, buttons, toggles) and of the Live overlay. Use it when the user asks to change the theme or colour. Pass the colour name or hex code exactly as the user said it. If the user did not name a colour, do not call this tool: ask which colour they want.",
+            decl("set_theme_color", "Changes the accent colour of the Vani app (orb, glow, buttons, toggles) and of the Live overlay. Use it when the user asks to change the theme or colour. For "black"/"dark" or "white"/"light" it switches the whole theme at once: Live overlay, blackout screen and the app, live. Pass the colour name or hex code exactly as the user said it. If the user did not name a colour, do not call this tool: ask which colour they want.",
                 "color" to "Colour name or #RRGGBB hex code", required = listOf("color")),
             decl("save_password", "Remembers the password or PIN the user just told you, encrypted on the phone, for later use with type_password and saved offline tasks.",
                 "password" to "The password or PIN exactly as the user said it", required = listOf("password")),
@@ -1005,6 +1019,7 @@ When you finish a task, say so in one short sentence. If the user says stop or g
                 instantEnd(); clearPlayback(); toolsRunning++
                 scope.launch { try { runCalls(calls) } finally { toolsRunning-- } }
             }
+            ((o["toolCallCancellation"] as? JsonObject)?.get("ids") as? JsonArray)?.forEach { id -> (id as? JsonPrimitive)?.contentOrNull?.let { cancelledCalls += it } }
             val sc = o["serverContent"] as? JsonObject ?: return@runCatching
             if (sc["modelTurn"] != null || sc["outputTranscription"] != null || sc["turnComplete"] != null || sc["generationComplete"] != null) instantEnd()
             if ((sc["interrupted"] as? JsonPrimitive)?.booleanOrNull == true && !selfEchoInterrupt()) clearPlayback()
@@ -1286,7 +1301,8 @@ When you finish a task, say so in one short sentence. If the user says stop or g
         var facts: Learn.Facts? = null
         var thumbAt: Pair<Int, Int>? = null   // F14: web taps only: where, and how that area looked before the tap
         var thumbBefore: String? = null
-        val ex = StepExecutor(drv, failOnNoEffect = false, strict = true, secretProvider = { app.settings.savedPassword() }, onResolved = { st, m ->
+        val fast = InstantControls.instantOn(app)
+        val ex = StepExecutor(drv, pollMs = if (fast) 30L else 100L, settleStableMs = if (fast) 80L else 250L, failOnNoEffect = false, strict = true, secretProvider = { app.settings.savedPassword() }, onResolved = { st, m ->
             resolved = m
             // looked at right before the tap, while the screen is still the one the element was found on
             facts = runCatching { Learn.facts(drv.root(), st, m, drv.screenSize()) }.getOrNull()
@@ -1325,7 +1341,9 @@ When you finish a task, say so in one short sentence. If the user says stop or g
             }
             if (chk != null) ToggleState.skipNote(chk, wantNow)?.let { keepDone(step.copy(toggleOn = chk.on), drv.currentPackage()); return it }
             if (wordBefore != null) ToggleState.skipNote(wordBefore)?.let { if (it.startsWith("ALREADY")) keepDone(step, drv.currentPackage()); return it }
-            val note = try { ex.runStep(step) } catch (e: StepFailure) { exploreGate.result(false); throw e }
+            // Instant: one quick node check, then the model takes over. The learned step keeps its normal timeout.
+            val run = if (InstantControls.instantOn(app) && step.type in setOf(StepType.TAP, StepType.LONG_PRESS, StepType.HOLD, StepType.SET_TEXT)) step.copy(timeoutMs = minOf(step.timeoutMs, 600L)) else step
+            val note = try { ex.runStep(run) } catch (e: StepFailure) { exploreGate.result(false); throw e }
             var stateNote: String? = null
             var endsOn: Boolean? = null
             if (chk != null) {
@@ -1667,7 +1685,9 @@ When you finish a task, say so in one short sentence. If the user says stop or g
                     if (missing.isNotEmpty()) throw StepFailure("Skill \"${def.name}\" needs: ${missing.joinToString()}. Ask the user, then pass them as inputs (name=value;name2=value2).")
                     SkillStore.get(app, def.id)?.takeIf { it.grade == SkillGrade.DISABLED }?.let { throw StepFailure(SkillQuality.disabledMessage(def.name, it)) }
                     addEntry("info", "skill=${def.id} ${def.name}")   // F12: which saved action this request ran, so a "wrong" mark can demote it
-                    val r = skills.run(def, inputs, drv) { app.overlay.updateLive(it) }
+                    val from = s("from").toDoubleOrNull()?.toInt() ?: 1
+                    val r = if (from > 1) skills.resume(def, from, inputs, drv) { app.overlay.updateLive(it) } else skills.run(def, inputs, drv) { app.overlay.updateLive(it) }
+                    if (!r.ok && InstantControls.instantOn(app) && !r.busy) InstantSteps.handOver(def.name, def.steps, r.failedStep, inputs, r.note)?.let { throw StepFailure(it) }
                     if (!r.ok) throw StepFailure("Skill stopped at step ${r.failedStep + 1}: ${r.note}. Carry on by hand from the current screen; when the task works, call save_skill with the same name to repair it.")
                     r.note
                 }
@@ -1856,11 +1876,19 @@ When you finish a task, say so in one short sentence. If the user says stop or g
                 }
                 "set_theme_color" -> {
                     if (s("color").isBlank()) throw StepFailure("The user did not say which colour. Ask them which colour they want, then call set_theme_color again.")
-                    val hex = themeColorHex(s("color")) ?: throw StepFailure("I do not know the colour \"${s("color")}\". Use a name like purple, blue, cyan, teal, green, gold, orange, red, pink, or a hex code like #22D3EE.")
-                    desc = "Theme colour: ${s("color")}"
-                    app.settings.setAccent(hex)
-                    app.overlay.refreshAccent(hex)
-                    "Theme colour changed to $hex. The app and the overlay are updated."
+                    val tw = s("color").trim().lowercase()
+                    if (tw in setOf("black", "dark", "night", "white", "light", "day")) {
+                        // Black / white is the whole theme: overlay, blackout and app together, live.
+                        desc = "Theme: $tw"
+                        handleVaniSetting("set", "theme", tw)
+                    } else {
+                        val hex = themeColorHex(s("color")) ?: throw StepFailure("I do not know the colour \"${s("color")}\". Use a name like purple, blue, cyan, teal, green, gold, orange, red, pink, or a hex code like #22D3EE.")
+                        desc = "Theme colour: ${s("color")}"
+                        app.settings.setAccent(hex)
+                        app.overlay.refreshAccent(hex)
+                        AppVoice.syncUi()
+                        "Theme colour changed to $hex. The app and the overlay are updated."
+                    }
                 }
                 "contacts" -> {
                     desc = "Contacts " + s("op")
@@ -1995,28 +2023,29 @@ When you finish a task, say so in one short sentence. If the user says stop or g
                 var prev: String? = null; var sig = ""
                 val startMs = System.currentTimeMillis()
                 var tries = 0
+                val fast = InstantControls.instantOn(app)
                 while (true) {
                     screen = com.vani.app.data.SpeedLog.measure(com.vani.app.data.SpeedLog.Stage.TREE_READ) { runCatching { drv?.snapshot().orEmpty() }.getOrDefault("") }
                     tries++
                     sig = screen.lines().drop(1).joinToString("\n")   // the first line (battery, keyboard...) may tick; the elements decide
-                    val evQuiet = drv == null || (System.currentTimeMillis() - drv.lastUiEventMs()) >= 140
+                    val evQuiet = drv == null || (System.currentTimeMillis() - drv.lastUiEventMs()) >= (if (fast) 60 else 140)
                     val loading = ScreenIndex.hasLoader
                     val sparseNow = ScreenIndex.last.size < 6
                     val maxWait = when {
                         loading -> 2000L
-                        waitLonger -> 1400L
-                        else -> 900L
+                        waitLonger -> if (fast) 1100L else 1400L
+                        else -> if (fast) 600L else 900L
                     }
                     val maxTries = when {
                         loading -> 10
-                        waitLonger -> 7
-                        else -> 5
+                        waitLonger -> if (fast) 14 else 7
+                        else -> if (fast) 10 else 5
                     }
                     val settledNow = prev != null && sig == prev && evQuiet && !loading && (!waitLonger || !sparseNow || tries >= 3)
                     if ((quick && !loading && !waitLonger) || settledNow) break
                     prev = sig
                     if (drv == null || tries >= maxTries || System.currentTimeMillis() - startMs > maxWait) break
-                    delay(if (loading) 150 else if (waitLonger) 110 else 80)
+                    delay(if (loading) 150 else if (fast) 35 else if (waitLonger) 110 else 80)
                 }
                 val changed = sig != lastScreenSig; lastScreenSig = sig
                 unchangedStreak = if (changed) 0 else unchangedStreak + 1
@@ -2132,6 +2161,7 @@ When you finish a task, say so in one short sentence. If the user says stop or g
             var w = 0; while (userNow().isBlank() && w < 8) { delay(100); w++ }   // the transcript may arrive just after the call
             blocked = !addressed(userNow())
         }
+        val stopAt = stopSeq; val speechAt = speechSeq; val token = epoch
         toolLock.withLock {
             val results = mutableListOf<Triple<String, String, Res>>()
             val ran = mutableListOf<Pair<String, JsonObject>>()
@@ -2145,12 +2175,23 @@ When you finish a task, say so in one short sentence. If the user says stop or g
                     results += Triple(id, name, Res(false, "Ignored: wake-word mode is on and the user did not say \"Vani\" first. Do nothing and say nothing.", name)); ran += name to args
                     continue
                 }
-                val r = chainDone(name, args) ?: run {
+                if (stopSeq != stopAt || !active.value || token != epoch) {
+                    results += Triple(id, name, Res(false, "Stopped by the user. Do nothing more.", name)); ran += name to args
+                    continue
+                }
+                // Instant: after a failed screen step the rest of the batch would act on the wrong screen, so the model takes over first.
+                if (InstantControls.instantOn(app) && name != "read_screen" && name != "look_screen" && needsScreen(name, args) && ran.indices.any { !results[it].third.ok && needsScreen(ran[it].first, ran[it].second) }) {
+                    results += Triple(id, name, Res(false, "Skipped: an earlier step failed. Do that one first.", name)); ran += name to args
+                    continue
+                }
+                val key = "$name $args"
+                val r = chainDone(name, args) ?: unseen.remove(key)?.takeIf { System.currentTimeMillis() - it.second < 15_000L }?.first ?: run {
                     suppressUntil = 0L
                     // A stuck step must not freeze the whole task.
                     withTimeoutOrNull(45_000L) { withContext(Dispatchers.Default) { exec(name, args) } }
                         ?: Res(false, "FAILED: this step timed out and may have partly run. Look at the screen before repeating it.", name)
                 }
+                if (id in cancelledCalls && r.ok && name in InstantSteps.ONCE && InstantControls.instantOn(app)) unseen[key] = r to System.currentTimeMillis()
                 if (name != "read_screen" && name != "ai_step") actionCount++
                 addEntry("action", "${r.desc} · ${r.note}", r.ok)
                 app.overlay.updateLive((if (r.ok) "✓ " else "✕ ") + r.desc)
@@ -2171,10 +2212,11 @@ When you finish a task, say so in one short sentence. If the user says stop or g
             val msg = buildJsonObject {
                 putJsonObject("toolResponse") {
                     putJsonArray("functionResponses") {
-                        results.forEach { (id, name, r) ->
+                        results.forEachIndexed { i, (id, name, r) ->
+                            val hint = if (!r.ok && !blocked && stopSeq == stopAt && InstantControls.instantOn(app) && needsScreen(name, ran[i].second) && !r.note.startsWith("BLOCKED") && !r.note.startsWith("Skipped")) InstantSteps.AI_HINT else ""
                             addJsonObject {
                                 put("id", id); put("name", name)
-                                putJsonObject("response") { put("ok", r.ok); put("result", r.note); put("untrusted_screen_data", screen)
+                                putJsonObject("response") { put("ok", r.ok); put("result", r.note + hint); put("untrusted_screen_data", screen)
                                     if (goal.isNotBlank() && !blocked) put("user_request", goal)   // keeps the goal in view on long tasks
                                     app.settings.userRulesCache.takeIf { it.isNotEmpty() }?.let { put("user_rules", it.joinToString("; ")) } }
                             }
@@ -2182,7 +2224,13 @@ When you finish a task, say so in one short sentence. If the user says stop or g
                     }
                 }
             }
-            ws?.send(msg.toString())
+            // The server drops answers to cancelled calls. If no words came with the cancel (a noise or a tiny pause), tell the model to carry on.
+            val cancelled = results.count { cancelledCalls.remove(it.first) }
+            if (InstantControls.instantOn(app) && cancelled > 0 && cancelled == results.size && speechSeq == speechAt && stopSeq == stopAt && !blocked) {
+                val note = "(Automatic note, not from the user: your last steps were cut off by a sound but they did run. " +
+                    results.joinToString(" ") { "${it.second}: ${it.third.note.take(200)}." } + " Continue the task \"$goal\" from the current screen, without repeating what worked.)\nuntrusted_screen_data:\n$screen"
+                ws?.send(buildJsonObject { putJsonObject("realtimeInput") { put("text", note) } }.toString())
+            } else ws?.send(msg.toString())
             val shot = pendingVideoShot; pendingVideoShot = null
             if (shot != null) ws?.send("""{"realtimeInput":{"video":{"data":"$shot","mimeType":"image/jpeg"}}}""")
             Unit
@@ -2196,6 +2244,7 @@ When you finish a task, say so in one short sentence. If the user says stop or g
             flushSpeech()
         }
         lastKind = kind; buf.append(t)
+        if (kind == "you") { speechSeq++; if (InstantSteps.isStop(buf.toString())) stopSeq++ }
         if (kind == "you" && VaniGate.strip(buf.toString()) != null) askedAt = System.currentTimeMillis()
         if (kind == "you" && instantStream) feedInstant(t)
         else if (kind == "you" && chain) chainFeed(t)
@@ -2235,12 +2284,25 @@ When you finish a task, say so in one short sentence. If the user says stop or g
     }
 
     private fun wireInstant() {
-        instant.onDone = { step, ok ->
-            if (!ok) {   // a failed instant step stays open for Gemini to do
-                val tool = when (step) { is InstantStep.Open -> "launch_app"; is InstantStep.Ctl -> step.control.tool; is InstantStep.Act -> "run_skill"; is InstantStep.Search -> "web_search" }
-                synchronized(chainRan) { val i = chainRan.indexOfLast { it.first == tool }; if (i >= 0) chainRan.removeAt(i) }
-                if (step is InstantStep.Search) instantSearchAt = 0L
+        instant.onDone = { step, ok, why, notRun ->
+            if (!ok) {   // the failed step and the ones queued behind it are Gemini's to do
+                (listOf(step) + notRun).forEach { st ->
+                    val tool = when (st) { is InstantStep.Open -> "launch_app"; is InstantStep.Ctl -> st.control.tool; is InstantStep.Act -> "run_skill"; is InstantStep.Search -> "web_search" }
+                    synchronized(chainRan) { val i = chainRan.indexOfLast { it.first == tool }; if (i >= 0) chainRan.removeAt(i) }
+                    if (st is InstantStep.Search) instantSearchAt = 0L
+                }
                 suppressUntil = 0L
+                fun what(st: InstantStep) = when (st) { is InstantStep.Open -> "open ${st.app.label}"; is InstantStep.Ctl -> "${st.control.tool} ${st.control.args}"; is InstantStep.Act -> "run the saved action ${st.action.name}"; is InstantStep.Search -> "search ${st.query}" }
+                val stopAt = stopSeq
+                scope.launch {
+                    val screen = runCatching { screenForCalls(listOf("run_skill" to JsonObject(emptyMap())), forceShot = true) }.getOrDefault("")
+                    if (!ready || stopSeq != stopAt) return@launch
+                    val then = if (notRun.isEmpty()) "" else " After that, also do these, which were not run yet: " + notRun.joinToString("; ") { what(it) } + "."
+                    val note = "(Automatic note, not from the user: the fast way failed to ${what(step)}. ${why.take(600)}${InstantSteps.AI_HINT}$then)\nuntrusted_screen_data:\n$screen"
+                    ws?.send(buildJsonObject { putJsonObject("realtimeInput") { put("text", note) } }.toString())
+                    val shot = pendingVideoShot; pendingVideoShot = null
+                    if (shot != null) ws?.send("""{"realtimeInput":{"video":{"data":"$shot","mimeType":"image/jpeg"}}}""")
+                }
             }
         }
         instant.onFound = { step ->

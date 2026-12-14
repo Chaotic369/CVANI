@@ -26,10 +26,22 @@ class InstantDriver(private val app: VaniApp, private val live: LiveSession) {
 
     /** Called on the listener's thread the moment a step is found, before it runs (Gemini mode uses it to silence the model's duplicate answer). */
     @Volatile var onFound: ((InstantStep) -> Unit)? = null
-    /** Called after a step ran, with the tool name and arguments it is equivalent to (Gemini mode uses it to answer the model's duplicate tool call). */
-    @Volatile var onDone: ((InstantStep, Boolean) -> Unit)? = null
+    /** Called after a step ran. On a failure: why, and the queued steps that were not run because of it (Gemini mode hands all of it to the model). */
+    @Volatile var onDone: ((InstantStep, Boolean, String, List<InstantStep>) -> Unit)? = null
+    /** What the failed tool answered; for a saved action it names the step that failed and how to resume. */
+    private var why = ""
 
-    val engine = StreamEngine(InstantGrammar { lexicon() }) { step -> WordTimer.action("matched", step.toString().take(60)); onFound?.invoke(step); queue.trySend(step) }
+    /** A step of this sentence was left for the model, so the ones after it are too (keeps them in order). */
+    @Volatile private var leftToAi = false
+
+    val engine: StreamEngine<InstantStep> = StreamEngine(InstantGrammar { lexicon() }) { step -> found(step) }
+
+    /** Gemini Live: phone controls, app opening and saved actions run on the phone at once; searches and everything else are done by the AI. Local mode runs every step. */
+    private fun found(step: InstantStep) {
+        if (engine.firedSoFar() <= 1) leftToAi = false
+        if (!live.localMode && (leftToAi || step is InstantStep.Search)) { leftToAi = true; return }
+        WordTimer.action("matched", step.toString().take(60)); onFound?.invoke(step); queue.trySend(step)
+    }
 
     private fun lexicon(): Lexicon = InstantControls.lexicon(app, app.repo.appsNow(), app.repo.actionsNow())
 
@@ -38,7 +50,16 @@ class InstantDriver(private val app: VaniApp, private val live: LiveSession) {
     fun start() {
         if (worker?.isActive == true) return
         worker = live.scope.launch(Dispatchers.Default) {
-            for (s in queue) { val ok = runCatching { run(s) }.getOrDefault(false); WordTimer.action(if (ok) "done" else "failed", s.toString().take(60)); onDone?.invoke(s, ok); if (ok) Beep.ack(live.scope) }
+            for (s in queue) {
+                why = ""
+                val ok = runCatching { run(s) }.getOrDefault(false)
+                WordTimer.action(if (ok) "done" else "failed", s.toString().take(60))
+                val notRun = ArrayList<InstantStep>()
+                // Gemini Live: the next steps would act on the wrong screen, so they go to the model together with the failed one.
+                if (!ok && !live.localMode) { leftToAi = true; while (true) notRun += queue.tryReceive().getOrNull() ?: break }
+                onDone?.invoke(s, ok, why, notRun)
+                if (ok) Beep.ack(live.scope)
+            }
         }
     }
 
@@ -53,7 +74,7 @@ class InstantDriver(private val app: VaniApp, private val live: LiveSession) {
         return runCatching { VaniAccessibilityService.instance?.rootInActiveWindow?.packageName?.toString() }.getOrNull()
     }
 
-    private suspend fun tool(name: String, args: JsonObject): Boolean = live.runLocalTool(name, args).first
+    private suspend fun tool(name: String, args: JsonObject): Boolean = live.runLocalTool(name, args).also { if (!it.first) why = it.second }.first
 
     private suspend fun run(s: InstantStep): Boolean = when (s) {
         is InstantStep.Open -> {

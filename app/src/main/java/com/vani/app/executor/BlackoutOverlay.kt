@@ -267,6 +267,20 @@ object BlackoutOverlay {
         if (Looper.myLooper() == Looper.getMainLooper()) block() else main.post(block)
     }
 
+    /** Whole seconds left on a countdown (rounded up, like the clock shows). */
+    private fun remainingSec(): Long {
+        val now = if (timerPausedAtMs > 0L) timerPausedAtMs else System.currentTimeMillis()
+        return ((timerLenMs - (now - timerFromMs) + 999L) / 1000L).coerceAtLeast(0L)
+    }
+
+    /** Shows a changed timer at once instead of on the next 500 ms tick. */
+    private fun refreshTimerNow() {
+        lastPushedClock = ""
+        startTicker()
+        main.removeCallbacks(tickRunnable); main.post(tickRunnable)
+        if (black) pushTimerToWeb()
+    }
+
     private fun startTicker() {
         lastPushedClock = ""
         if (tickerRunning) return
@@ -321,25 +335,25 @@ object BlackoutOverlay {
                 val sec = seconds.toDoubleOrNull()?.toLong()?.takeIf { it > 0 }
                     ?: throw StepFailure("FAILED: say how much time to add.")
                 if (!hasTimer || timerType != "timer") throw StepFailure("FAILED: no active countdown timer to add time to.")
-                timerLenMs += sec * 1000L
-                timerDone = false
-                lastPushedClock = ""
-                startTicker()
-                if (black) pushTimerToWeb()
-                "Added ${sec}s to timer"
+                if (timerDone) {   // it just rang: the added time starts now
+                    timerFromMs = System.currentTimeMillis(); timerPausedAtMs = 0L; timerLenMs = sec * 1000L; timerDone = false
+                } else timerLenMs += sec * 1000L
+                refreshTimerNow()
+                "Added ${com.vani.app.assistant.TimerWords.say(sec)}. ${com.vani.app.assistant.TimerWords.say(remainingSec())} left"
             }
             "subtract_time", "subtract", "reduce" -> {
                 val sec = seconds.toDoubleOrNull()?.toLong()?.takeIf { it > 0 }
                     ?: throw StepFailure("FAILED: say how much time to subtract.")
                 if (!hasTimer || timerType != "timer") throw StepFailure("FAILED: no active countdown timer to adjust.")
+                if (timerDone) throw StepFailure("FAILED: the timer has already finished.")
+                val left = remainingSec()
                 val now = if (timerPausedAtMs > 0L) timerPausedAtMs else System.currentTimeMillis()
                 val elapsed = (now - timerFromMs).coerceAtLeast(0L)
-                timerLenMs = (timerLenMs - sec * 1000L).coerceAtLeast(elapsed + 1000L)
-                timerDone = false
-                lastPushedClock = ""
-                startTicker()
-                if (black) pushTimerToWeb()
-                "Subtracted ${sec}s from timer"
+                val tooMuch = sec >= left
+                timerLenMs = if (tooMuch) elapsed + 1000L else timerLenMs - sec * 1000L
+                refreshTimerNow()
+                if (tooMuch) "That is more than the ${com.vani.app.assistant.TimerWords.say(left)} left, so the timer ends in 1 second"
+                else "Took ${com.vani.app.assistant.TimerWords.say(sec)} off. ${com.vani.app.assistant.TimerWords.say(remainingSec())} left"
             }
             "stopwatch" -> {
                 hasTimer = true; active = true; preferOrb = false; hideTimer = false

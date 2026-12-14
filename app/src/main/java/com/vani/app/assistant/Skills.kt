@@ -238,6 +238,14 @@ class SkillEngine(private val app: VaniApp) {
         return if (r.ok) SkillRun(true, "Skill \"${a.name}\" finished in ${r.ms} ms (${r.note}).$already", ms = r.ms, skipped = r.skipped, untried = r.untried) else r
     }
 
+    /** Instant mode: the steps from number [from] on, after the model did the failed one itself. Not counted in the skill's statistics. */
+    suspend fun resume(a: ActionDef, from: Int, inputs: Map<String, String>, driver: ScreenDriver, onStep: (String) -> Unit): SkillRun {
+        if (from > a.steps.size) return SkillRun(true, "Skill \"${a.name}\" has no steps left.")
+        val r = replay(a.copy(id = 0, steps = a.steps.drop(from - 1)), inputs, driver, onStep, requireProof = false)
+        return if (r.ok) SkillRun(true, "Skill \"${a.name}\" finished from step $from in ${r.ms} ms.", ms = r.ms)
+        else SkillRun(false, r.note, if (r.failedStep < 0) -1 else r.failedStep + from - 1, r.ms, busy = r.busy)
+    }
+
     /**
      * F14: the one replay right after the user saves. It only happens when doing the task again is harmless; the returned
      * sentence says honestly whether the skill passed, failed or could not be tested.

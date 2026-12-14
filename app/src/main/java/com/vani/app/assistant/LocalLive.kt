@@ -799,7 +799,8 @@ Tools: switch_mode(mode), vani_settings(action,key,value), window_manage(action,
 
         // 1b. Blackout theme toggle (white / black)
         val inBlk = com.vani.app.executor.BlackoutOverlay.black
-        if (Regex("\\b(black\\s*out|black\\s*mode)\\b").containsMatchIn(norm) || inBlk) {
+        val wholeTheme = Regex("\\btheme\\b").containsMatchIn(norm) && !Regex("\\bblack\\s*(out|mode)\\b").containsMatchIn(norm)   // "change theme to white" is overlay + blackout + app, even while blackout is on
+        if (!wholeTheme && (Regex("\\b(black\\s*out|black\\s*mode)\\b").containsMatchIn(norm) || inBlk)) {
             if (Regex("\\b(white|light)\\b").containsMatchIn(norm) && Regex("\\b(black\\s*out|make|set|switch|change|turn|theme|mode|screen)\\b").containsMatchIn(norm)) {
                 return runTimer("blackout_white")
             }
@@ -894,26 +895,11 @@ Tools: switch_mode(mode), vani_settings(action,key,value), window_manage(action,
             return runTimer("blackout")
         }
 
-        fun parseDurationSec(s: String): Long {
-            var total = 0L
-            Regex("(\\d+(?:\\.\\d+)?)\\s*(?:hours?|hrs?|h\\b)").findAll(s).forEach { total += (it.groupValues[1].toDouble() * 3600).toLong() }
-            Regex("(\\d+(?:\\.\\d+)?)\\s*(?:minutes?|mins?|m\\b)").findAll(s).forEach { total += (it.groupValues[1].toDouble() * 60).toLong() }
-            Regex("(\\d+(?:\\.\\d+)?)\\s*(?:seconds?|secs?|s\\b)").findAll(s).forEach { total += it.groupValues[1].toDouble().toLong() }
-            return total
-        }
-
-        // 2d. Add or subtract time on an existing timer
-        val durSec = parseDurationSec(norm)
+        // 2d. Add or subtract time on the running timer: "add 30 seconds", "30 more seconds", "make it a minute longer", "take off 10 seconds"
+        val durSec = TimerWords.durationSec(norm)
         if (durSec > 0L) {
             val activeTimer = com.vani.app.executor.BlackoutOverlay.hasTimer
-            val mentionsTimer = Regex("\\b(timer|countdown|existing|current|running)\\b").containsMatchIn(norm)
-            val explicitAdd = Regex("\\b(extend|increase|plus|extra|more|existing|current|running)\\b").containsMatchIn(norm) ||
-                Regex("\\badd\\b.*\\bto\\b.*\\b(timer|countdown|it)\\b").containsMatchIn(norm) ||
-                (activeTimer && Regex("^add\\s+\\d").containsMatchIn(norm))
-            val explicitSub = (Regex("\\b(subtract|reduce|decrease|minus|deduct|take\\s+off)\\b").containsMatchIn(norm) && (mentionsTimer || activeTimer)) ||
-                Regex("\\bremove\\b.*\\bfrom\\b.*\\b(timer|countdown|it)\\b").containsMatchIn(norm)
-            if (explicitSub) return runTimer("subtract_time", sec = durSec)
-            if (explicitAdd && (mentionsTimer || activeTimer)) return runTimer("add_time", sec = durSec)
+            TimerWords.adjust(norm, activeTimer)?.let { (op, sec) -> return runTimer(op, sec = sec) }
         }
 
         // 3. Stop / Cancel / Pause / Resume / Restart timer or stopwatch

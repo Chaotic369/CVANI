@@ -1059,6 +1059,11 @@ html body #ph .throw-l{display:flex;flex-direction:column;min-width:0}
 html body #ph .throw-l b{font-size:13px;line-height:17px;font-weight:550;color:var(--on)}
 html body #ph .throw-l small{font-size:11px;line-height:14px;color:var(--on2)}
 html body #ph .pframe .pstack{width:100%;max-width:252px;margin:0 auto;display:flex;flex-direction:column;align-items:center;gap:7px}
+/* voice-set colours: timer, label and transcription follow the widget colours in the app too */
+html[data-wt] body #ph #home .htimer-t{color:var(--wt)!important;-webkit-text-fill-color:var(--wt)!important}
+html[data-wl] body #ph #home .htimer-l{color:var(--wl)!important;-webkit-text-fill-color:var(--wl)!important}
+html[data-wc] body #ph #home #hcap,html[data-wc] body #ph #home #htx .cap,html[data-wc] body #ph #home #htx .cap.hu,html[data-wc] body #ph #home #htx .cap.hv{color:var(--wc)!important;-webkit-text-fill-color:var(--wc)!important}
+html body #ph #home #htx{order:0}
 </style></head><body>
 <div id="ph" data-tab="home">
  <div id="banner">Browser preview · sample data. The real app talks to your phone.</div>
@@ -1067,11 +1072,11 @@ html body #ph .pframe .pstack{width:100%;max-width:252px;margin:0 auto;display:f
   <section class="scr on" id="home">
    <div class="body">
     <div id="pxOrbWrap"><button id="orb" data-a="mic" aria-label="Talk to Vani"><canvas id="orbcv" aria-hidden="true"></canvas></button></div>
+    <div id="htx" aria-live="polite" hidden></div>
     <div id="hcap" aria-live="polite"></div>
     <div id="htimerBox" hidden></div>
     <div id="todoBox" style="display:flex;flex-direction:column;gap:10px;width:100%"></div>
     <div id="sysBox" style="width:100%"></div>
-    <div id="htx" aria-live="polite" hidden></div>
     <div class="wave" id="wv" style="display:none"><i></i></div>
     <div class="mut" id="stat" style="display:none"></div>
     <div id="lcap" class="lcap" style="display:none"></div>
@@ -1132,7 +1137,8 @@ const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;'
 const HAS=!!window.VaniNative;
 document.documentElement.dataset.theme='light';
 function isAppDark(){const o=wdg();return !!(o.appDark!=null?o.appDark:o.bdark)}
-function applyTheme(dark){const on=!!dark;document.documentElement.dataset.theme=on?'dark':'light';try{if(!HAS)localStorage.setItem('vani.theme',on?'dark':'light')}catch(e){}const sc=document.querySelector('.scr.on');syncStatusBg(sc?sc.id:'home')}
+function applyWidgetColors(){try{var o={};try{o=JSON.parse((S&&S.prefs&&S.prefs.widgets)||'{}')}catch(e){}var d=document.documentElement;[['time','wt'],['label','wl'],['cap','wc']].forEach(function(p){var v=o[p[0]];if(/^#[0-9a-f]{6}$/i.test(v||'')){d.style.setProperty('--'+p[1],v);d.setAttribute('data-'+p[1],'')}else{d.style.removeProperty('--'+p[1]);d.removeAttribute('data-'+p[1])}})}catch(e){}}
+function applyTheme(dark){const on=!!dark;try{applyWidgetColors()}catch(e){}document.documentElement.dataset.theme=on?'dark':'light';try{if(!HAS)localStorage.setItem('vani.theme',on?'dark':'light')}catch(e){}const sc=document.querySelector('.scr.on');syncStatusBg(sc?sc.id:'home')}
 const ACC=[['Graphite','#18181b'],['Blue','#2563eb'],['Purple','#7c3aed'],['Teal','#0d9488'],['Green','#16a34a'],['Amber','#d97706'],['Orange','#ea580c'],['Red','#dc2626'],['Pink','#db2777']];
 let ACCNOW='#18181b';
 const accName=h=>{const m=ACC.find(c=>c[1]===h);return m?m[0]:'Custom'};
@@ -1715,7 +1721,7 @@ function wdgPrev(){const box=$('wdpv');if(!box)return;const v=wdg(),b=!!S.wdBlac
   h+='</div>'+(b?'<div class="pnavh" style="background:'+(bd?'rgba(148,153,163,.22)':'rgba(15,23,42,.22)')+'"></div>':'')+'</div>';
   box.innerHTML=h;
   box.querySelectorAll('[data-c]').forEach(e=>{[e].concat([...e.querySelectorAll('*')]).forEach(x=>{x.style.setProperty('color',e.dataset.c,'important');x.style.setProperty('-webkit-text-fill-color',e.dataset.c,'important')})})}
-function wdgSet(k,val,save){const o=wdg();o[k]=val;S.prefs.widgets=JSON.stringify(o);wdgPrev();if(k==='cap')ovPrev();if(save)sp('widgets',S.prefs.widgets)}
+function wdgSet(k,val,save){const o=wdg();o[k]=val;S.prefs.widgets=JSON.stringify(o);wdgPrev();applyWidgetColors();if(k==='cap')ovPrev();if(save)sp('widgets',S.prefs.widgets)}
 function sp(k,v){return native('setPref',{key:k,value:v}).then(p=>{if(p&&p.model){S.prefs=p;if(k==='accent'||!p.accent)S.prefs.accent=ACCNOW}}).catch(fail)}
 function renderSettings(){
   if(document.querySelector('#setb input:focus,#setb textarea:focus'))return;   // never wipe what is being typed
@@ -2161,7 +2167,7 @@ function avcRun(c){var i=c.indexOf(':'),k=i<0?c:c.slice(0,i),v=i<0?'':c.slice(i+
   else if(k==='sec'){tab('set');S.sec.add(v);renderSettings();setTimeout(function(){var h=document.querySelector('#setb [data-a="sec"][data-s="'+v+'"]');if(h&&h.scrollIntoView)h.scrollIntoView({block:'start',behavior:'auto'})},80)}
   else if(k==='act'){tab('acts');actPg(v)}
   else if(k==='wdview'){tab('set');S.sec.add('Widgets');S.wdBlack=v==='black';renderSettings()}}
-setInterval(function(){try{if(!HAS||document.hidden)return;var r=VaniNative.uiPoll();if(r)String(r).split('\n').forEach(avcRun)}catch(e){}},1200);
+setInterval(function(){try{if(!HAS||document.hidden)return;var r=VaniNative.uiPoll();if(r)String(r).split('\n').forEach(avcRun)}catch(e){}},250);
 let polledAcc=null,pollN=0;
 setInterval(()=>{if(!S.live||document.hidden)return;if(pollN++%4===0&&$('acts').classList.contains('on'))loadLive();native('prefs').then(p=>{const a=String((p&&p.accent)||'').toLowerCase();if(!a)return;if(polledAcc===null)polledAcc=ACCNOW;if(a!==polledAcc){polledAcc=a;if(a!==ACCNOW){S.prefs.accent=a;applyAccent(a);renderSettings()}}}).catch(()=>{})},8000);
 loadLive();

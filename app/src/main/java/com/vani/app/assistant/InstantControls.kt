@@ -90,6 +90,9 @@ object AppVoice {
 
     private fun push(c: String) { queue.add(System.currentTimeMillis() to c) }
 
+    /** Makes the in-app screens reload prefs now (theme, colours). */
+    fun syncUi() { push("sync") }
+
     /** Called by the page about every 150 ms: the page commands waiting to run (one per line). */
     fun takeUi(): String {
         val now = System.currentTimeMillis()
@@ -192,6 +195,18 @@ object AppVoice {
         val line = " " + t.joinToString(" ") + " "
         val last = t.last()
         val v0 = t[0]
+        // "change theme to black / white": one command for overlay, blackout and app together.
+        run {
+            val dk = setOf("black", "dark", "night"); val lt = setOf("white", "light", "day")
+            val other = setOf("accent", "blackout", "overlay", "timer", "time", "label", "caption", "music", "card", "orb", "text", "background", "opacity", "size", "darkness", "glow")
+            if ("theme" in t && t.none { it in other } && !("black" in t && "out" in t)) {
+                val d = t.any { it in dk }; val l = t.any { it in lt }
+                if (d != l) {
+                    val v = if (d) "black" else "white"
+                    return Cmd("theme", "Theme $v.", 0L) { a -> a.live.handleVaniSetting("set", "theme", v) }
+                }
+            }
+        }
         if (last == "tab" || last == "page" || last == "screen") {
             val n = t[t.size - 2]
             if (n in TABS && (n != "home" || last == "tab")) return nav("tab:$n", n.replaceFirstChar { it.uppercase() })
