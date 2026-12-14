@@ -657,6 +657,15 @@ object BlackoutOverlay {
 
     fun cancel(): Boolean { if (!active && !hasTimer) return false; close(); return true }
 
+    /** A panel replaces the orb; the other widgets fade while it is up. */
+    fun panelMode(on: Boolean, dimOthers: Boolean) {
+        if (!active || !black) return
+        val o = if (on && dimOthers) "0.12" else ""
+        val hide = if (on) "hidden" else ""
+        runWeb("(function(){var t=document.getElementById('orbTile');if(t)t.style.visibility='$hide';" +
+            "['hud','tdcard','syscard','mini','tdial'].forEach(function(i){var e=document.getElementById(i);if(e)e.style.opacity='$o'})})()")
+    }
+
     fun level(l: Float) {
         if (!active || !black) return
         val clamped = l.coerceIn(0f, 1f)

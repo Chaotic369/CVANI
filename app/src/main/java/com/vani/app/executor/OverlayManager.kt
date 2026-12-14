@@ -534,6 +534,15 @@ class OverlayManager(private val ctx: Context) {
         }
 
         /** One code path for first build and live Settings changes. */
+        private var extra: View? = null
+        fun setPanel(v: View?) {
+            extra?.let { surface.removeView(it) }; extra = v
+            if (v == null) return
+            surface.orientation = LinearLayout.VERTICAL
+            surface.addView(v, LinearLayout.LayoutParams(dp(280), LinearLayout.LayoutParams.WRAP_CONTENT))
+            v.alpha = 0f; v.animate().alpha(1f).setDuration(180L).start()
+        }
+
         fun applyLook(style: OverlayStyle, look: WidgetLook) {
             val base = runCatching { Color.parseColor(style.bg) }.getOrDefault(Color.WHITE)
             val baseLum = ColorUtils.calculateLuminance(base)
@@ -650,6 +659,11 @@ class OverlayManager(private val ctx: Context) {
         private fun beyondSlop(e: MotionEvent) = kotlin.math.abs(e.rawX - downX) + kotlin.math.abs(e.rawY - downY) > dp(6)
 
         override fun onInterceptTouchEvent(e: MotionEvent): Boolean {
+            // Scrolls and taps inside the panel belong to the panel, not to card dragging.
+            extra?.let { x ->
+                val at = IntArray(2); x.getLocationOnScreen(at)
+                if (e.rawX >= at[0] && e.rawX <= at[0] + x.width && e.rawY >= at[1] && e.rawY <= at[1] + x.height) return false
+            }
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> begin(e)
                 MotionEvent.ACTION_MOVE -> if (!dragging && beyondSlop(e)) { startDrag(); return true }
@@ -809,6 +823,19 @@ class OverlayManager(private val ctx: Context) {
     fun showLive(style: OverlayStyle = OverlayStyle(), onEnd: () -> Unit) = main.post {
         liveTalking = false
         addCard(style, onEnd, timerOnly = false)
+    }
+
+    private var floating: View? = null
+
+    fun canMorph() = canDraw() && (card != null || BlackoutOverlay.black)
+
+    /** Puts a panel inside the orb card, or in the middle of the blackout screen. null removes it. */
+    fun morph(panel: View?) {
+        floating?.let { runCatching { wm()?.removeView(it) } }; floating = null
+        card?.setPanel(if (BlackoutOverlay.black) null else panel)
+        if (panel == null || !BlackoutOverlay.black || !canDraw()) return
+        val p = lp(Gravity.CENTER, 0).apply { width = dp(310) }
+        if (runCatching { wm()?.addView(panel, p) }.isSuccess) floating = panel
     }
 
     private fun syncSlot() {

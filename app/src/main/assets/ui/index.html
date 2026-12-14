@@ -1064,7 +1064,14 @@ html[data-wt] body #ph #home .htimer-t{color:var(--wt)!important;-webkit-text-fi
 html[data-wl] body #ph #home .htimer-l{color:var(--wl)!important;-webkit-text-fill-color:var(--wl)!important}
 html[data-wc] body #ph #home #hcap,html[data-wc] body #ph #home #htx .cap,html[data-wc] body #ph #home #htx .cap.hu,html[data-wc] body #ph #home #htx .cap.hv{color:var(--wc)!important;-webkit-text-fill-color:var(--wc)!important}
 html body #ph #home #htx{order:0}
-</style></head><body>
+</style><style>
+.gp{display:flex;align-items:center;gap:12px;padding:10px 12px;margin-bottom:8px;box-shadow:var(--sh-md,0 6px 18px rgba(0,0,0,.16))}
+.gp .gpi{display:grid;place-items:center;width:36px;height:36px;border-radius:50%;background:color-mix(in srgb,currentColor 9%,transparent);flex:none}
+.gp .gpi svg{width:18px;height:18px}
+.gp .gpt{flex:1;min-width:0}.gp b{display:block;font-weight:600}.gp small{display:block;font-size:.8em;opacity:.6}
+.gp .gpb{border-radius:999px;padding:7px 14px;font-size:12px;font-weight:600;background:var(--gpfg);color:var(--gpbg)}
+</style>
+</head><body>
 <div id="ph" data-tab="home">
  <div id="banner">Browser preview · sample data. The real app talks to your phone.</div>
  <div id="edgefx" aria-hidden="true"></div>
@@ -1270,7 +1277,7 @@ const sheetOpen=()=>$('sheet').classList.contains('on');
 function openSheet(h){const sh=$('sheet');sh.classList.remove('closing');$('shb').innerHTML=h;sh.classList.add('on')}
 function closeSheet(){const sh=$('sheet');sh.classList.remove('on','closing');$('shb').innerHTML='';ED=null}
 $('sheet').addEventListener('click',e=>{if(e.target.id==='sheet')closeSheet()});
-window.__back=()=>{if(sheetOpen()){closeSheet();return true}const cur=document.querySelector('.scr.on').id;if(cur!=='home'){tab('home');return true}return false};
+window.__back=()=>{if(sheetOpen()){closeSheet();return true}if(S.ovPage&&$('setb').closest('.scr').classList.contains('on')){S.ovPage=false;renderSettings();return true}const cur=document.querySelector('.scr.on').id;if(cur!=='home'){tab('home');return true}return false};
 
 /* ---------- HOME ---------- */
 function trigText(){const p=S.prefs;const l=['mic tap','Quick Settings tile'];if(p.wakeEnabled)l.unshift('wake word “Vani”');if(p.volumeDoubleDown)l.push('Volume Down ×2');if(p.volumeUpDown)l.push('Volume Up + Down');if(p.floatingButton)l.push('floating button');return 'Active triggers: '+l.join(', ')+'. The power button can’t be used: Android doesn’t let apps intercept it.'}
@@ -1556,7 +1563,18 @@ function ovOrbInner(dark){
     +'<circle cx="55" cy="55" r="18" fill="'+sat+'" opacity="'+(dark?'.24':'.34')+'"/>'
     +'<ellipse cx="41" cy="39" rx="9" ry="5.2" transform="rotate(-32 41 39)" fill="'+sheen+'" opacity="'+(dark?'.55':'.30')+'"/>';
 }
-function ovPrev(){const p=S.prefs,e=$('ovc'),o=$('ovo');if(!e||!o)return;
+function ovGallery(){
+  const pick=(...n)=>ic(n.find(k=>IC[k])||'box');
+  const item=(name,icon,title,sub,btn)=>'<span class="albl">'+name+'</span><div class="gp"><i class="gpi">'+icon+'</i><div class="gpt"><b>'+title+'</b><small>'+sub+'</small></div>'+(btn?'<span class="gpb">'+btn+'</span>':'')+'</div>';
+  return '<div class="card">'
+    +item('Status pill',pick('spark','mic'),'Opening YouTube','Working','Stop')
+    +item('System setting (design only)',pick('bluetooth','power'),'Bluetooth','Turned on','Undo')
+    +item('Recorder bubble',pick('mic','power'),'Recording','3 steps','Stop')
+    +item('File results (design only)',pick('file','folder','box'),'report.pdf','Downloads','Open')+'</div>';
+}
+function galleryPrev(){const p=S.prefs,bg=p.overlayBg||'#ffffff',h=bg.replace('#',''),lum=parseInt(h.slice(0,2),16)*.3+parseInt(h.slice(2,4),16)*.6+parseInt(h.slice(4,6),16)*.1;
+  document.querySelectorAll('.gp').forEach(e=>{e.style.setProperty('--gpbg',bg);e.style.setProperty('--gpfg',lum<140?'#f2f4f8':'#111827');Object.assign(e.style,{background:bg,color:lum<140?'#fff':'#111827',opacity:(p.overlayOpacity==null?96:p.overlayOpacity)/100,borderRadius:(p.overlayRadius==null?20:p.overlayRadius)+'px',fontSize:(p.overlayText||14.5)+'px',border:p.overlayOutline?'2px solid '+(p.accent||'#18181b'):'none'})});}
+function ovPrev(){galleryPrev();const p=S.prefs,e=$('ovc'),o=$('ovo');if(!e||!o)return;
   const hx=(p.overlayBg||'#ffffff').replace('#',''),r=parseInt(hx.slice(0,2),16),g=parseInt(hx.slice(2,4),16),bl=parseInt(hx.slice(4,6),16);
   const rv=isNaN(r)?255:r,gv=isNaN(g)?255:g,bv=isNaN(bl)?255:bl,bgLum=(rv*299+gv*587+bv*114)/1000,light=bgLum>145;
   const op=(p.overlayOpacity==null?96:p.overlayOpacity)/100,rad=(p.overlayRadius==null?20:p.overlayRadius);
@@ -1778,8 +1796,9 @@ function renderSettings(){
     +'<button class="btn g" data-a="assist">Set as default assistant</button><div class="mut">Also available as a Quick Settings tile. Set Vani as default assistant to enable the system power-hold gesture.</div>',esc(trigVal));
   g3+=themePanel();
   g3+=accPanel(p);
+  let ov='';
   {const obg=(p.overlayBg||'#ffffff').toLowerCase();
-  g3+=sec('Overlay','layers','<div class="ovp pframe light"><div class="pmock"><div><span></span><em></em></div><div><span style="width:36%"></span><em style="width:68%"></em></div></div><div class="pstat"><span>9:41</span><span class="pdots"><i></i><i></i><i></i></span></div><div class="pstage"><div class="ovrow"><svg id="ovo" viewBox="0 0 100 100" aria-hidden="true">'+ovOrbInner(isAppDark())+'</svg><div id="ovc"></div></div></div></div>'
+  ov+=sec('Overlay','layers','<div class="ovp pframe light"><div class="pmock"><div><span></span><em></em></div><div><span style="width:36%"></span><em style="width:68%"></em></div></div><div class="pstat"><span>9:41</span><span class="pdots"><i></i><i></i><i></i></span></div><div class="pstage"><div class="ovrow"><svg id="ovo" viewBox="0 0 100 100" aria-hidden="true">'+ovOrbInner(isAppDark())+'</svg><div id="ovc"></div></div></div></div>'
     +'<div class="mut">Live preview as it floats over apps. Drag onto ✕ to close, or tap 4× for blackout.</div>'
     +'<span class="albl">Surface</span><div class="row"><div class="seg"><button class="'+(obg==='#ffffff'?'p':'')+'" data-a="ovbg" data-id="#ffffff">White</button><button class="'+(obg==='#000000'||obg==='#0c0d10'||obg==='#111827'||obg==='#626770'||obg==='#6a6f79'?'p':'')+'" data-a="ovbg" data-id="#000000">Black</button></div><span class="sp"></span><button class="cpb" data-a="cpOpen" data-k="overlayBg" aria-label="Overlay surface" style="--cpc:'+esc(obg)+'"><i></i><span>'+esc(obg)+'</span></button></div>'
     +ovSl('Opacity','ovop',p.overlayOpacity==null?96:p.overlayOpacity,0,100,5,'%')
@@ -1789,7 +1808,9 @@ function renderSettings(){
     +ovSl('Card width','ovw',p.overlayWidth||180,120,260,5,' dp')
     +ovSl('Orb size','ovsz',p.overlayOrb||60,44,100,2,' dp')
     +'<div class="row"><button class="chip sp" data-a="ovreset">Reset overlay</button></div>',(p.overlayOpacity==null?96:p.overlayOpacity)+'%');}
-  g3+=wdgPanel();
+  ov+=wdgPanel();
+  g2+='<div class="card"><span class="albl">Play songs in</span><div class="chips">'+[['youtube','YouTube app'],['brave','Brave']].map(x=>'<button class="chip'+((p.songPlayer||'youtube')===x[0]?' p':'')+'" data-a="songPlayer" data-id="'+x[0]+'">'+x[1]+'</button>').join('')+'</div></div>';
+  g3+='<button class="btn g" data-a="ovPage">Overlays, widgets &amp; pop-ups</button>';
   const hc=h=>{if(!h)return '';const warn=h.show?'<div class="hl"><b>'+esc(h.headline)+'</b><ol>'+h.steps.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ol></div>':'';
     const st=h.connected?'Running':(h.enabledInSettings?'On in Android, not running':'Off');
     return warn+'<div class="pm"><div><b>Service status: '+st+'</b><small>'+h.restarts24h+' restart'+(h.restarts24h===1?'':'s')+' in 24 h'+(h.lastRestart?' · last '+esc(h.lastRestart):'')+(h.windowFails24h?' · screen unreadable '+h.windowFails24h+'×':'')+'</small></div><button class="chip" data-a="healthClear">Clear</button></div>'
@@ -1818,7 +1839,7 @@ function renderSettings(){
     +'<div class="mut">Override path: <span class="mono">'+esc(S.ui.custom||'Android/data/&lt;app&gt;/files/ui/index.html')+'</span></div>'
     +'<div class="row"><button class="chip sp" data-a="reloadUi">Reload UI</button><button class="chip sp" data-a="resetUi">Reset UI</button></div>',S.ver?'v'+esc(S.ver):'');
   const out=grp('AI &amp; Voice',g1)+grp('Triggers',g2)+grp('Appearance',g3)+grp('System &amp; Privacy',g4);
-  $('setb').innerHTML=out||'<div class="card mut">No settings match “'+esc(S.sq)+'”.</div>';
+  $('setb').innerHTML=S.ovPage?'<button class="chip" data-a="ovBack">← Settings</button>'+ovGallery()+ov:out||'<div class="card mut">No settings match “'+esc(S.sq)+'”.</div>';
   const fb=$('setFold');if(fb)fb.hidden=!(S.sec.size||S.sq);
   document.querySelectorAll('#setb input[type=range]').forEach(sliderFill);ovPrev();wdgPrev();
 }
@@ -1909,6 +1930,9 @@ async function saveIns(redraw,msg){
 function saveInsSoon(){clearTimeout(INS_T);INS_T=setTimeout(()=>saveIns(false),240)}
 /* ---------- actions (click delegation) ---------- */
 const ACT={
+  songPlayer(d){S.prefs.songPlayer=d.id;sp('songPlayer',d.id);renderSettings()},
+  ovPage(){S.ovPage=true;renderSettings()},
+  ovBack(){S.ovPage=false;renderSettings()},
   actTab(d){actPg(d.id)},
   fabAct(){const sc=document.querySelector('.scr.on'),cur=sc?sc.id:'home';if(cur==='acts'){if(!$('ctlPg').hidden)ACT.insAddTog();else openPick()}else ACT.live()},
   setFold(){S.sec.clear();S.sq='';const q=$('setq');if(q)q.value='';renderSettings()},

@@ -2121,7 +2121,10 @@ When you finish a task, say so in one short sentence. If the user says stop or g
     /** Runs one tool for the local engine with the same logging, overlay updates and locking as a Gemini Live tool call. */
     internal suspend fun runLocalTool(name: String, args: JsonObject): Pair<Boolean, String> = toolLock.withLock {
         app.overlay.updateLive("▶ $name"); app.overlay.setLiveMode(OverlayManager.ORB_WORKING)
+        if (com.vani.app.executor.MorphPanel.browse(app, name, args)) return@withLock true to "VERIFIED: results are open in the mini browser on the overlay."
+        com.vani.app.executor.MorphPanel.start(app, name, args)
         val r = withContext(Dispatchers.Default) { exec(name, args) }
+        com.vani.app.executor.MorphPanel.done(app, name, args, r.ok, r.note)
         if (r.ok) runCatching { Understand.observe(name, args.mapValues { (it.value as? JsonPrimitive)?.contentOrNull.orEmpty() }) }   // so "aur badhao" / "undo" / "isko band karo" know what just ran
         WordTimer.action(if (r.ok) "done" else "failed", name)
         if (name != "read_screen" && name != "ai_step") actionCount++
