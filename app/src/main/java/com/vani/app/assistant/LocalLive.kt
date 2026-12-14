@@ -15,7 +15,6 @@ import android.speech.tts.UtteranceProgressListener
 import android.util.Log
 import com.google.mediapipe.tasks.genai.llminference.LlmInference
 import com.vani.app.VaniApp
-import com.vani.app.executor.InstantMode
 import com.vani.app.executor.OverlayManager
 import com.vani.app.executor.VaniAccessibilityService
 import com.vani.app.gemini.FnCall
@@ -155,7 +154,6 @@ Tools: switch_mode(mode), vani_settings(action,key,value), window_manage(action,
             model = prefs.model
             history.clear()
             localHistory.clear()
-            cloudFailed = false
             active = true
             ready = true
             isListening = false
@@ -440,18 +438,13 @@ Tools: switch_mode(mode), vani_settings(action,key,value), window_manage(action,
     @Volatile private var earFailed = false
 
     private var cloudEar: CloudEar? = null
-    /** Set when the cloud transcriber could not start (no key / no network): the rest of the session listens with the on-device ear. */
-    @Volatile private var cloudFailed = false
 
     private fun startEar(): Boolean {
         val p0 = app.latestPrefs
-        if (p0.liveEngine == "cloud" && !cloudFailed) {
+        if (p0.liveEngine == "cloud" && p0.instantModel == "transcribe") {
             val c = cloudEar ?: CloudEar(live.scope, { app.settings.geminiKey() },
                 { t -> WordTimer.heard(t); mainHandler.post { earPartial(t) } }, { t -> WordTimer.segmentEnd(); mainHandler.post { earEnd(t) } },
-                { mainHandler.post {   // no key / no network: hand the mic to the on-device ear instead of going deaf
-                    cloudFailed = true; cloudEar?.stop(); cloudEar = null; isListening = false
-                    app.overlay.updateLive("Transcribe model could not start: using the on-device ear.")
-                    scheduleListen(0L) } },
+                { mainHandler.post { app.overlay.updateLive("Transcribe model could not start.") } },
                 { micBlocked() }).also { cloudEar = it }
             WordTimer.sink = { line -> mainHandler.post { live.addEntry("info", line) } }
             c.start()
@@ -493,7 +486,6 @@ Tools: switch_mode(mode), vani_settings(action,key,value), window_manage(action,
         if (turnJob?.isActive != true) live.speechReplace("you", cleaned)
         if (!gatePassed) return
         val effective = if (app.latestPrefs.vaniFirst && !inBlackout) { VaniGate.strip(cleaned)?.ifBlank { return } ?: cleaned } else { VaniGate.strip(cleaned)?.ifBlank { cleaned } ?: cleaned }
-        live.instant.arm()
         live.instant.engine.set(effective)
     }
 
@@ -693,7 +685,7 @@ Tools: switch_mode(mode), vani_settings(action,key,value), window_manage(action,
                             }
 
                             // Instant mode: the stream runs every command the moment it is complete and the recogniser keeps listening.
-                            if (instantOn()) { live.instant.arm(); live.instant.engine.set(effective); return }
+                            if (instantOn()) { live.instant.engine.set(effective); return }
 
                             if (effective.endsWith(" and") || effective.endsWith(" then") || effective.contains(" and ") || effective.contains(" then ")) {
                                 return
@@ -1168,7 +1160,7 @@ Tools: switch_mode(mode), vani_settings(action,key,value), window_manage(action,
             if (Regex("\\b(intelligence|gemini(?:\\s+live|\\s+mode)?|cloud\\s+mode)\\b").containsMatchIn(norm)) {
                 Log.i(TAG, "Fast-path mode switch -> Gemini Live (cloud): $norm")
                 say("Switching to Gemini intelligence mode.")
-                if (!instantOn()) delay(120L)
+                delay(120L)
                 live.switchEngine("cloud")
                 return true
             }
@@ -1492,7 +1484,7 @@ Tools: switch_mode(mode), vani_settings(action,key,value), window_manage(action,
                 // Never leave the dialog open: the step only counts once the confirm button is tapped.
                 var confirmed = typed && tapAny("OK", "Create", "Save", "Done")
                 var tries = 0
-                while (typed && !confirmed && tries++ < 4) { if (!instantOn()) delay(500L); confirmed = tapAny("OK", "Create", "Save", "Done") }   // slow dialog (Instant retries at once)
+                while (typed && !confirmed && tries++ < 4) { delay(500L); confirmed = tapAny("OK", "Create", "Save", "Done") }   // slow dialog
                 if (confirmed && kind == "folder") tapAny(name)   // go inside, so the next item is created in it
                 confirmed
             } else {
@@ -1501,7 +1493,7 @@ Tools: switch_mode(mode), vani_settings(action,key,value), window_manage(action,
                 else tapAny(step.replace(Regex("^(?:open|tap|click)(?: on)? (?:the )?", RegexOption.IGNORE_CASE), ""))
             }
             if (!ok) { say("Stopped at \"$step\".", false); return true }
-            if (!instantOn()) delay(300L)   // Instant mode never sleeps between steps
+            delay(300L)
         }
         confirmQuietly("All ${steps.size} steps done.")
         return true
@@ -1580,7 +1572,7 @@ Tools: switch_mode(mode), vani_settings(action,key,value), window_manage(action,
                 for ((idx, p) in parts.withIndex()) {
                     if (!active || mySeq != turnSeq) return
                     executeSingleLocal(p, silentRearm = idx < parts.lastIndex)
-                    if (idx < parts.lastIndex && !instantOn()) delay(220L)   // Instant mode never sleeps between steps
+                    if (idx < parts.lastIndex) delay(220L)
                 }
                 return
             }
@@ -1638,18 +1630,6 @@ Tools: switch_mode(mode), vani_settings(action,key,value), window_manage(action,
                 dispatch(intent, text, if (offlineOnly) null else "Local model is still loading.")
             }
             return
-        }
-
-        // 5a. Instant mode: ONE Gemini call plans the whole task as an opcode line and the phone runs it as a batch
-        //     (instead of: call a tool, wait for the result and the screen, call the next). Falls through to the normal turn when the
-        //     sentence is not a phone task or the plan was not fully understood.
-        if (instantOn()) {
-            // Instant mode never hands a sentence to Gemini for a reply: the fast pipeline runs it, or it is dropped with a mark on the overlay.
-            when (val r = InstantMode.around { FastLane.planAndRun(app, norm) }) {
-                FastLane.BatchResult.Done -> { logBrain("opcode", "one-call batch", text); app.overlay.updateLive("✓ " + text.take(60)); Beep.ack(live.scope); return }
-                is FastLane.BatchResult.Stopped -> { logBrain("opcode", "stopped at ${r.step}/${r.of}: ${r.why}", text); app.overlay.updateLive("✕ step ${r.step}/${r.of}: ${r.why}"); return }
-                FastLane.BatchResult.NotPlanned -> { logBrain("instant", "not a phone command: no Gemini reply in Instant mode", text); app.overlay.updateLive("⚡ not a phone command"); return }
-            }
         }
 
         logBrain("gemini", "", text)

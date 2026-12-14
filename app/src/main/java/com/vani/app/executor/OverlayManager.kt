@@ -972,58 +972,6 @@ class OverlayManager(private val ctx: Context) {
         runCatching { wm()?.removeView(v) }
     }
 
-    // ------------------------------------------------------------------ tap marker
-
-    @Volatile var tapMarks: Boolean = true
-    private var lastMarkAt = 0L
-    private var lastMarkX = -1
-    private var lastMarkY = -1
-
-    /**
-     * A short ring + dot at (x, y) in screen pixels, so you can see where Vani touched. Never touchable, never focusable, so the
-     * tap underneath is not affected; removed by itself after about 0.6 s. Skipped while a screenshot is being taken.
-     */
-    fun showTapMark(x: Int, y: Int, long: Boolean = false) {
-        if (!tapMarks || hideCount.get() > 0) return
-        val now = SystemClock.uptimeMillis()
-        if (now - lastMarkAt < 250L && kotlin.math.abs(x - lastMarkX) < dp(24) && kotlin.math.abs(y - lastMarkY) < dp(24)) return   // same tap reported twice
-        lastMarkAt = now; lastMarkX = x; lastMarkY = y
-        main.post {
-            if (!canDraw()) return@post
-            val size = dp(72)
-            val ring = TapMarkView(svc ?: ctx, long)
-            val p = WindowManager.LayoutParams(
-                size, size, overlayType(),
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN, PixelFormat.TRANSLUCENT
-            ).apply { gravity = Gravity.TOP or Gravity.START; this.x = x - size / 2; this.y = y - size / 2 }
-            if (runCatching { wm()?.addView(ring, p) }.isFailure) return@post
-            ring.start { runCatching { wm()?.removeView(ring) } }
-        }
-    }
-
-    /** The marker itself: a filled dot with a ring that grows and fades. A long press keeps the ring a little longer. */
-    private class TapMarkView(c: Context, private val long: Boolean) : View(c) {
-        private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#FF3B82F6") }
-        private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#FF3B82F6"); style = Paint.Style.STROKE; strokeWidth = 3f * resources.displayMetrics.density }
-        private var t = 0f
-        fun start(done: () -> Unit) {
-            ValueAnimator.ofFloat(0f, 1f).apply {
-                duration = if (long) 800L else 520L
-                addUpdateListener { t = it.animatedValue as Float; invalidate() }
-                addListener(object : android.animation.AnimatorListenerAdapter() { override fun onAnimationEnd(a: android.animation.Animator) { done() } })
-                start()
-            }
-        }
-        override fun onDraw(canvas: Canvas) {
-            val cx = width / 2f; val cy = height / 2f; val max = width / 2f - stroke.strokeWidth
-            val a = ((1f - t) * 255).toInt().coerceIn(0, 255)
-            fill.alpha = (a * 0.55f).toInt(); stroke.alpha = a
-            canvas.drawCircle(cx, cy, max * (0.25f + 0.75f * t), stroke)
-            canvas.drawCircle(cx, cy, max * 0.18f * (1f - t * 0.4f), fill)
-        }
-    }
-
     // ------------------------------------------------------------------ gestures / screenshots
 
     private val passCount = java.util.concurrent.atomic.AtomicInteger(0)

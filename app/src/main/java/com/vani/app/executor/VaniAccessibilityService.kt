@@ -137,7 +137,6 @@ class RealNode(private val n: AccessibilityNodeInfo, private val ctx: Context? =
         override fun onDestroy() { if (instance === this) instance = null; VaniHealth.stopped(this); super.onDestroy() }
         override fun onInterrupt() {}
         override fun onAccessibilityEvent(e: AccessibilityEvent) {
-            LiveDom.onEvent(this, e)   // Instant mode: keeps the screen index current (returns at once when Instant is off)
             val nowMs = System.currentTimeMillis()
             if (nowMs - lastBeatMs >= 30_000L) {
                 lastBeatMs = nowMs
@@ -248,19 +247,15 @@ class RealNode(private val n: AccessibilityNodeInfo, private val ctx: Context? =
                             return if (r.height() > 50 && r.top > 0) r.top else Int.MAX_VALUE
                         }
 
-            override fun mark(x: Int, y: Int, long: Boolean) { runCatching { VaniApp.get(this@VaniAccessibilityService).overlay.showTapMark(x, y, long) } }
-
             override suspend fun tapAt(x: Int, y: Int): Boolean {
                 val (w, h) = realScreenSize()
                 val (fx, fy) = clampPt(x, y, w, h)
-                mark(fx.toInt(), fy.toInt())
                 return gesture(Path().apply { moveTo(fx, fy) }, 45)
             }
 
             override suspend fun doubleTapAt(x: Int, y: Int): Boolean {
                 val (w, h) = realScreenSize()
                 val (fx, fy) = clampPt(x, y, w, h)
-                mark(fx.toInt(), fy.toInt())
                 return withPassThrough {
                     val s1 = GestureDescription.StrokeDescription(Path().apply { moveTo(fx, fy) }, 0, 40)
                     if (!dispatchStrokesRaw(listOf(s1))) return@withPassThrough false
@@ -273,14 +268,12 @@ class RealNode(private val n: AccessibilityNodeInfo, private val ctx: Context? =
             override suspend fun longPressAt(x: Int, y: Int): Boolean {
                 val (w, h) = realScreenSize()
                 val (fx, fy) = clampPt(x, y, w, h)
-                mark(fx.toInt(), fy.toInt(), true)
                 return gesture(Path().apply { moveTo(fx, fy) }, 550)
             }
 
             override suspend fun holdAt(x: Int, y: Int, durationMs: Long): Boolean {
                 val (w, h) = realScreenSize()
                 val (fx, fy) = clampPt(x, y, w, h)
-                mark(fx.toInt(), fy.toInt(), true)
                 return gesture(Path().apply { moveTo(fx, fy) }, durationMs.coerceIn(200, 10_000))
             }
 
@@ -415,7 +408,7 @@ class RealNode(private val n: AccessibilityNodeInfo, private val ctx: Context? =
             return performGlobalAction(a)
         }
         override suspend fun system(key: String, value: String) = SystemControl.run(this@VaniAccessibilityService, this, key, value)
-        override suspend fun ocrLines(): List<OcrLine> { if (InstantMode.noVision()) return emptyList(); val bmp = ScreenOcr.screenshot(this@VaniAccessibilityService) ?: return emptyList(); return ScreenOcr.lines(bmp) }
+        override suspend fun ocrLines(): List<OcrLine> { val bmp = ScreenOcr.screenshot(this@VaniAccessibilityService) ?: return emptyList(); return ScreenOcr.lines(bmp) }
         override suspend fun deviceInfo(): String {
             val pm = getSystemService(android.os.PowerManager::class.java); val km = getSystemService(android.app.KeyguardManager::class.java)
             val kb = windows.any { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD }
@@ -443,7 +436,7 @@ class RealNode(private val n: AccessibilityNodeInfo, private val ctx: Context? =
         }
         override suspend fun pause(ms: Long) = delay(ms)
         override val turbo: Boolean get() = VaniApp.get(this@VaniAccessibilityService).latestPrefs.turboSteps
-        override suspend fun settle(ms: Long) { if (InstantMode.noWait()) return; if (turbo) delay((ms / 5).coerceAtLeast(20)) else delay((ms * 7 / 10).coerceAtLeast(20)) }
+        override suspend fun settle(ms: Long) = if (turbo) delay((ms / 5).coerceAtLeast(20)) else delay((ms * 7 / 10).coerceAtLeast(20))
 
         override suspend fun submit(): Boolean {
             val root = rootInActiveWindow ?: return tapKeyboardAction()
@@ -466,11 +459,10 @@ class RealNode(private val n: AccessibilityNodeInfo, private val ctx: Context? =
         override suspend fun submitFallback(): Boolean = tapKeyboardAction()
         override suspend fun openUrl(url: String, packageName: String?) = IntentBypass.openUrl(this@VaniAccessibilityService, url, packageName)
         override suspend fun webSearch(query: String, packageName: String?) = IntentBypass.searchWeb(this@VaniAccessibilityService, query, packageName)
-        override suspend fun ocrFind(label: String): Pair<Int, Int>? = if (InstantMode.noVision()) null else ScreenOcr.find(this@VaniAccessibilityService, label)
+        override suspend fun ocrFind(label: String) = ScreenOcr.find(this@VaniAccessibilityService, label)
         override suspend fun visionBlocked(): Boolean {
             val pkg = rootInActiveWindow?.packageName?.toString().orEmpty()
             VisionState.known(pkg)?.let { return it }
-            if (InstantMode.noVision()) return false   // Instant mode: never take a picture just to learn the verdict
             ScreenOcr.screenshot(this@VaniAccessibilityService)   // records the verdict
             return VisionState.known(pkg) == true
         }
@@ -481,7 +473,6 @@ class RealNode(private val n: AccessibilityNodeInfo, private val ctx: Context? =
             }
         }
         override suspend fun regionThumb(x: Int, y: Int): String? {
-            if (InstantMode.noVision()) return null
             val (w, h) = screenSize()
             val bmp = ScreenOcr.screenshot(this@VaniAccessibilityService) ?: return null
             return runCatching {

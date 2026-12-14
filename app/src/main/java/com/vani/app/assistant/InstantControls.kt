@@ -741,11 +741,6 @@ object InstantControls {
             return appFor(ctx, run, apps)?.let { InstantStep.Open(it) }
         }
         override fun control(seg: String): Pair<LocalIntent.Control, Boolean>? {
-            // O(1) compiled phrase table first ("wifi on", "wifi chalu", "go back" ...); same meaning as the regex path, only faster.
-            InstantTable.get(seg)?.let { hit ->
-                val rk0 = norm((hit.first.args["key"] ?: hit.first.args["action"]).orEmpty() + " " + hit.first.args["value"].orEmpty()).trim()
-                if (norm(seg) !in disabledRuns && rk0 !in disabledRuns) return hit
-            }
             val c = core(Phonetics.fixWords(seg)); if (c.isEmpty() || c in disabledRuns) return null
             val m = LocalControls.match(c) ?: return null
             val rk = norm((m.args["key"] ?: m.args["action"]).orEmpty() + " " + m.args["value"].orEmpty()).trim()

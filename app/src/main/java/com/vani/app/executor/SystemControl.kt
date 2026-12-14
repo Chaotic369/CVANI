@@ -150,7 +150,6 @@ object SystemControl {
                 suspend fun settle(active: Boolean, ms: Long): Boolean { var t = 0L; while (t < ms) { if (am.isMusicActive == active) return true; delay(100); t += 100 }; return am.isMusicActive == active }
                 suspend fun doPause(): String {
                     if (!am.isMusicActive) return "Nothing is playing right now."
-                    if (InstantMode.inCommand()) { runCatching { session()?.transportControls?.pause() }; key(KeyEvent.KEYCODE_MEDIA_PAUSE); return "Pause sent." }   // Instant: send both ways at once, do not wait to see it
                     runCatching { session()?.transportControls?.pause() }
                     if (settle(false, 600)) return "Paused: nothing is playing now."
                     key(KeyEvent.KEYCODE_MEDIA_PAUSE)
@@ -163,7 +162,6 @@ object SystemControl {
                 }
                 suspend fun doPlay(): String {
                     if (am.isMusicActive) return "Already playing."
-                    if (InstantMode.inCommand()) { runCatching { session()?.transportControls?.play() }; key(KeyEvent.KEYCODE_MEDIA_PLAY); return "Play sent." }   // Instant: no wait for the player
                     runCatching { session()?.transportControls?.play() } .onFailure { key(KeyEvent.KEYCODE_MEDIA_PLAY) }
                     if (session() == null) key(KeyEvent.KEYCODE_MEDIA_PLAY)
                     // Never send PLAY_PAUSE before the player had time to start: that toggled it straight back to paused.
@@ -248,7 +246,7 @@ object SystemControl {
                 val n = NotificationCleaner.instance
                 if (n == null) { start(ctx, Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)); throw StepFailure("Vani needs Notification access to clear notifications. I opened that page; tell the user to switch Vani on, then retry.") }
                 val before = n.activeNotifications.size
-                n.cancelAllNotifications(); if (!InstantMode.noWait()) delay(300)
+                n.cancelAllNotifications(); delay(300)
                 val left = n.activeNotifications.size
                 if (left == 0) "Cleared $before notifications." else "Cleared ${before - left} of $before; $left ongoing ones cannot be dismissed."
             }

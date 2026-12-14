@@ -258,19 +258,6 @@ class GeminiClient(private val settings: SettingsRepo) {
     }
 
 
-    /**
-     * One plain text call, no tools, no reasoning budget: used by Instant mode to plan a whole task as ONE opcode line.
-     * Short output (a single line), temperature 0.
-     */
-    suspend fun planLine(model: String, system: String, user: String): String = retrying {
-        val body = buildJsonObject {
-            putJsonObject("systemInstruction") { putJsonArray("parts") { addJsonObject { put("text", system) } } }
-            putJsonArray("contents") { addJsonObject { put("role", "user"); putJsonArray("parts") { addJsonObject { put("text", user) } } } }
-            putJsonObject("generationConfig") { put("temperature", 0.0); put("maxOutputTokens", 160) }
-        }
-        extractText(call(Request.Builder().url("$base/models/$model:generateContent").post(body.toString().toRequestBody(json)), key())).trim()
-    }
-
     /** Speech to text only: sends one short WAV clip and returns the words. [hints] lists app and contact names to spell correctly. */
     suspend fun transcribe(model: String, wav: ByteArray, hints: String): String =
         retrying { transcribeOnce(if (isLive(model)) "gemini-3.5-flash-lite" else model, wav, hints) }

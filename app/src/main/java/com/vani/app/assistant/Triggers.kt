@@ -427,7 +427,7 @@ When you finish a task, say so in one short sentence. If the user says stop or g
         scope.launch {
             val p = app.settings.prefsNow()
             val engine = p.liveEngine
-            val transcribeOnly = engine == "cloud" && instant.on()   // Instant mode: Gemini only transcribes; every action comes from the app's own fast pipeline, no model reply
+            val transcribeOnly = engine == "cloud" && instant.on() && p.instantModel == "transcribe"
             val useSystem = false
             val useLocal = forceLocal || engine == "local" || engine == "system" || transcribeOnly
             val key = app.settings.geminiKey()
@@ -435,7 +435,7 @@ When you finish a task, say so in one short sentence. If the user says stop or g
                 if (!android.speech.SpeechRecognizer.isRecognitionAvailable(app)) { fail("This phone has no speech recogniser (Google Soda). Enable Google Speech Services or switch to Gemini Live in Settings."); return@launch }
             } else if (key.isNullOrBlank()) { fail("No Gemini API key saved. Add one in Settings, or switch Live engine to Local."); return@launch }
             localMode = useLocal; fastVad = true
-            instantStream = !useLocal && instant.on(); com.vani.app.executor.InstantMode.session = instantStream
+            instantStream = !useLocal && instant.on()
             chain = !useLocal && (instantStream || InstantControls.chain(app)); chainBuf.setLength(0); chainRan.clear(); chainAt = 0L
             if (instantStream) { wireInstant(); instant.start() } else instant.stop()
             ready = false; micWanted = mic; micOn.value = false
@@ -1129,7 +1129,8 @@ When you finish a task, say so in one short sentence. If the user says stop or g
                 var lastWrite = 0L
                 for (c in q) {
                     if (System.currentTimeMillis() - lastWrite > 400L) {   // start of an utterance only: wait for the action chain, then let a little audio pile up so network jitter cannot starve the player
-                        if (!com.vani.app.executor.InstantMode.noWait()) { while (chain && System.currentTimeMillis() - chainAt < 1_500L) delay(50); delay(150) }
+                        while (chain && System.currentTimeMillis() - chainAt < 1_500L) delay(50)
+                        delay(150)
                     }
                     t.write(c, 0, c.size); lastWrite = System.currentTimeMillis(); playingUntil = lastWrite + 1_400L; app.overlay.pushLiveLevel(rmsOf(c, c.size))
                 }
@@ -1329,13 +1330,13 @@ When you finish a task, say so in one short sentence. If the user says stop or g
             var endsOn: Boolean? = null
             if (chk != null) {
                 var now = ToggleState.read(drv.root(), step.target, label, size); var waited = 0
-                while (now != null && now.on == chk.on && waited < 500 && !com.vani.app.executor.InstantMode.noWait()) { delay(100); waited += 100; now = ToggleState.read(drv.root(), step.target, label, size) }
+                while (now != null && now.on == chk.on && waited < 500) { delay(100); waited += 100; now = ToggleState.read(drv.root(), step.target, label, size) }
                 stateNote = ToggleState.afterNote(chk, now, wantNow)
                 // "toggle / flip it" means change it every time; anything else means this end state.
                 if (now != null && now.on != chk.on && (wantNow != null || !Regex("(?i)\\b(toggle|flip)\\b").containsMatchIn(userNow().ifBlank { trace.hint }))) endsOn = now.on
             } else if (wordBefore != null) {
                 var now = ToggleState.wordState(drv.root(), wordQ, size); var waited = 0
-                while (now != null && now.offersAsked && waited < 600 && !com.vani.app.executor.InstantMode.noWait()) { delay(100); waited += 100; now = ToggleState.wordState(drv.root(), wordQ, size) }
+                while (now != null && now.offersAsked && waited < 600) { delay(100); waited += 100; now = ToggleState.wordState(drv.root(), wordQ, size) }
                 stateNote = ToggleState.afterNote(wordBefore, now)
             }
             val stateFailed = stateNote?.startsWith("UNCONFIRMED") == true
@@ -1381,7 +1382,6 @@ When you finish a task, say so in one short sentence. If the user says stop or g
         suspend fun mustChange(block: suspend () -> String): String {
             val before = drv.root()?.signature(); val pkg = drv.currentPackage(); val kept = trace.size()
             val r = block()
-            if (com.vani.app.executor.InstantMode.noWait()) return r   // Instant: the action is dispatched, not stood over
             var moved = false; var waited = 0
             while (waited < 600) { delay(60); waited += 60; if (drv.root()?.signature() != before || drv.currentPackage() != pkg) { moved = true; break } }
             if (!moved) trace.truncate(kept)   // F14: not proven, so not part of a skill
@@ -1939,7 +1939,7 @@ When you finish a task, say so in one short sentence. If the user says stop or g
                 }
                 "vani_timer" -> { desc = "Timer: ${s("op")}"; BlackoutOverlay.command(s("op"), s("seconds"), s("label").ifBlank { s("items") }) }
                 "vani_todo" -> { desc = "To-do: ${s("op")}"; com.vani.app.data.Redact.text(TodoStore.handle(app, s("op"), s("title"), s("list"), s("time"), s("target"), s("day"))) }
-                "end_session" -> { desc = "End session"; scope.launch { if (!com.vani.app.executor.InstantMode.noWait()) delay(2500); if (instantStream || com.vani.app.executor.InstantMode.live) instant.drain(8000L); finish(null) }; "Ending the session." }
+                "end_session" -> { desc = "End session"; scope.launch { delay(2500); finish(null) }; "Ending the session." }
                     "window_manage" -> {
                         val act = s("action").trim()
                         val a1 = s("app1").trim()
@@ -2025,7 +2025,7 @@ When you finish a task, say so in one short sentence. If the user says stop or g
                 val pkg = rawPkg.lowercase()
                 val isWeb = ScreenIndex.hasWebView || pkg.contains("chrome") || pkg.contains("browser") || pkg.contains("firefox") || pkg.contains("brave") || pkg.contains("edge") || pkg.contains("opera") || pkg.contains("webview")
                 val pinScreen = drv != null && isPinScreen(drv)
-                if (svc != null && drv != null && !com.vani.app.executor.InstantMode.noVision() && com.vani.app.executor.ShotPolicy.wanted(sparse, forceShot, unchangedStreak, hasLook, pinScreen, isWeb)) {   // F17: on demand only
+                if (svc != null && drv != null && com.vani.app.executor.ShotPolicy.wanted(sparse, forceShot, unchangedStreak, hasLook, pinScreen, isWeb)) {   // F17: on demand only
                     val (sw, sh) = runCatching { drv.screenSize() }.getOrDefault(1 to 1)
                     val bmp = com.vani.app.data.SpeedLog.measure(com.vani.app.data.SpeedLog.Stage.SCREENSHOT) { runCatching { ScreenOcr.screenshot(svc) }.getOrNull() }
                     if (sparse) {
@@ -2224,7 +2224,6 @@ When you finish a task, say so in one short sentence. If the user says stop or g
 
     private fun feedInstant(t: String) {
         if (app.latestPrefs.vaniFirst && !BlackoutOverlay.black && !addressed(userNow())) return
-        instant.arm()   // speech is flowing: spin the hot exec thread so the command starts the instant its words are complete
         instant.engine.add(t)
     }
 
@@ -2376,7 +2375,7 @@ When you finish a task, say so in one short sentence. If the user says stop or g
         val said = if (app.latestPrefs.vaniFirst && !BlackoutOverlay.black) (VaniGate.strip(text) ?: return false) else text
         MediaFast.parse(said)?.let { m ->
             // Local media command: wait a moment so "stop the timer" is not taken for "stop"; more words cancel this job.
-            if (!com.vani.app.executor.InstantMode.noWait()) delay(260)
+            delay(260)
             if (!active.value || fastDone) return false
             fastDone = true
             instantKey = InstantControls.core(said); instantAt = System.currentTimeMillis()
@@ -2389,7 +2388,7 @@ When you finish a task, say so in one short sentence. If the user says stop or g
         else app.repo.snapshot().let { it.first to it.second }
         val hit = InstantControls.find(app, said, apps, longOk = !localMode, actions = actions) ?: return false
         if (hit is InstantControls.Hit.Action && SkillStore.isDisabled(app, hit.action.id)) return false   // F14: the model does it by hand
-        if (hit.waitMs > 0 && !com.vani.app.executor.InstantMode.noWait()) delay(hit.waitMs)
+        if (hit.waitMs > 0) delay(hit.waitMs)
         if (!active.value || fastDone) return false
         when (hit) {
             is InstantControls.Hit.Open -> {
@@ -2549,7 +2548,7 @@ When you finish a task, say so in one short sentence. If the user says stop or g
         epoch++
         runCatching { ws?.close(1000, "bye") }; ws = null
         local.shutdown(); localMode = false; localShot = null
-        instant.stop(); instantStream = false; com.vani.app.executor.InstantMode.session = false
+        instant.stop(); instantStream = false
         micJob?.cancel(); micJob = null
         playQueue.close(); playJob?.cancel(); playJob = null; track = null
         runCatching {

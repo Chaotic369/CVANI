@@ -183,9 +183,7 @@ class LaneEngine(
         if (s.appVersion != ver) return slow("App was updated")
         if (lastWrongAt(a.id) > s.since) return slow("Marked wrong by you")
         if (!Lanes.checked(a)) return slow("Some taps have no expected result to check")
-        // Instant mode replays a learned task hot after ONE clean run (the safety net still drops to Slow on a miss; secure screens stay Slow).
-        val needNow = if (com.vani.app.executor.InstantMode.inCommand()) minOf(s.need, 1) else s.need
-        if (s.streak < needNow) return slow("${s.need - s.streak} more clean runs needed")
+        if (s.streak < s.need) return slow("${s.need - s.streak} more clean runs needed")
         if (s.recent.size >= 20 && s.recent.count { it } < 19) return slow("Success rate below 95%")
         return fast("${s.streak} clean runs")
     }
@@ -248,7 +246,6 @@ class LaneEngine(
     private fun laneDriver(d: ScreenDriver, profile: LaneProfile): ScreenDriver = object : ScreenDriver by d {
         override val turbo: Boolean get() = false
         override suspend fun settle(ms: Long) {
-            if (com.vani.app.executor.InstantMode.noWait()) return   // Instant: no fixed pause after any action
             val capped = if (profile.fast) minOf(ms, profile.pauseCapMs) else ms * 7 / 10
             if (capped > 0L) d.pause(capped)
         }
@@ -417,7 +414,7 @@ object Lanes {
         if (cachedApp === app && cachedEngine != null) return@synchronized cachedEngine!!
         LaneEngine(
             store = FileLaneStore(file(app)),
-            allowFast = { app.latestPrefs.turboSteps || com.vani.app.executor.InstantMode.inCommand() },
+            allowFast = { app.latestPrefs.turboSteps },
             appVersion = { pkg -> appVersionCode(app, pkg) },
             lastWrongAt = { id -> SkillStore.get(app, id)?.lastWrong ?: 0L },
             serviceRestartMs = { runCatching { VaniHealth.get(app).snapshot().lastRestartMs }.getOrDefault(0L) },
