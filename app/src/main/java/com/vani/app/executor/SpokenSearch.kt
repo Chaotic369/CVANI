@@ -10,32 +10,34 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 
-/** "search X": fetches a short answer in the background (no page is drawn) and speaks it. */
+/** Alexa-style: "who is X", "how tall is X", "search X", "weather in X" are answered out loud, with the answer on the card. */
 object SpokenSearch {
-    private val RX = Regex("^(?:search(?: for)?\\s+(.+)|(.+?)\\s+search (?:karo|kar ke batao|karke batao)|(.*\\b(?:weather|mausam)\\b.*))$")
+    private val SEARCH = Regex("^(?:search(?: for)?)\\s+(.+)$|^(.+?)\\s+search (?:karo|kar do|kar ke batao|karke batao)$")
+    private val ASK = Regex("^(?:what(?:'s| is| are| was| were)|whats|who(?:'s| is| was| are)|whos|when (?:is|was|did|does)|where (?:is|was)|how (?:many|much|old|far|tall|long|big|deep|high)|why (?:is|are|do|does|did)|define|meaning of|tell me about|capital of|population of)\\b.+")
+    private val WEATHER = Regex("\\b(?:weather|mausam)\\b")
     private val OTHER = Regex("\\b(?:youtube|spotify|whatsapp|amazon|flipkart|play store|files?|pdf|contacts?|phone|gallery|apps?|messages?)\\b")
-    private val http = OkHttpClient.Builder().callTimeout(2500, TimeUnit.MILLISECONDS).build()
+    /** Questions about the phone itself belong to other handlers. */
+    private val OWN = Regex("\\b(?:my|screen|time|date|battery|notifications?|calendar|reminders?|alarms?|timer|volume|brightness)\\b")
+    private val TOPIC = Regex("^(?:what(?:'s| is| are| was| were)|whats|who(?:'s| is| was| are)|whos|define|meaning of|tell me about|capital of|population of)\\s+(?:a |an |the )?")
+    private val http = OkHttpClient.Builder().callTimeout(4000, TimeUnit.MILLISECONDS).build()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var tts: TextToSpeech? = null
     private var job: Job? = null
 
+    /** The last thing asked, so "show results" can open it in the browser. */
+    @Volatile var last: String? = null
+
     fun query(t: String): String? {
-        val m = RX.matchEntire(t) ?: return null
-        val q = m.groupValues.drop(1).firstOrNull { it.isNotBlank() }?.trim() ?: return null
-        return q.takeIf { !OTHER.containsMatchIn(it) }
+        if (t.startsWith("google ") || t.startsWith("browse ") || t.startsWith("open ")) return null
+        SEARCH.matchEntire(t)?.let { m ->
+            val q = m.groupValues.drop(1).firstOrNull { it.isNotBlank() }?.trim() ?: return null
+            return q.takeIf { !OTHER.containsMatchIn(it) }
+        }
+        if (OWN.containsMatchIn(t)) return null
+        return t.takeIf { ASK.matches(it) || WEATHER.containsMatchIn(it) }
     }
 
     fun stop() { job?.cancel(); tts?.stop() }
-
-    fun answer(app: VaniApp, q: String) {
-        job?.cancel()
-        job = scope.launch {
-            val text = withContext(Dispatchers.IO) { weather(q) ?: web(q) ?: wiki(q) }
-                ?: "I could not find a short answer. Say google $q to see the results."
-            app.overlay.updateLive(text.take(160))
-            speak(app, text)
-        }
-    }
 
     private fun get(url: String): String? = runCatching {
         http.newCall(Request.Builder().url(url).header("User-Agent", "Mozilla/5.0 (Android)").build()).execute()

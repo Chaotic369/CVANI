@@ -69,7 +69,12 @@ object MiniBrowser {
     fun voice(app: VaniApp, said: String): Boolean {
         val t = clean(said)
         if (t in STOP_TALK) { SpokenSearch.stop(); tts?.stop(); return true }
-        SpokenSearch.query(t)?.let { SpokenSearch.answer(app, it); return true }
+        // Every search and question opens the embedded browser straight away.
+        SpokenSearch.query(t)?.let { q ->
+            if (!app.overlay.canMorph()) return false
+            main.post { load(app, google(q)); MorphPanel.stay() }
+            return true
+        }
         val act = command(t) ?: openFor(t)?.let { url -> { load(app, url) } } ?: return false
         if (!app.overlay.canMorph()) return false
         main.post { act(); if (isOpen) MorphPanel.stay() }
@@ -248,7 +253,7 @@ object MiniBrowser {
             orientation = LinearLayout.VERTICAL
             addView(host, LinearLayout.LayoutParams(-1, -2))
             addView(line, LinearLayout.LayoutParams(-1, dp(3)))
-            addView(page, LinearLayout.LayoutParams(-1, (app.resources.displayMetrics.heightPixels * 0.45f).toInt()))
+            addView(page, LinearLayout.LayoutParams(-1, (app.resources.displayMetrics.heightPixels * 0.42f).toInt()))
             addView(bar, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
         }
     }
@@ -256,6 +261,6 @@ object MiniBrowser {
     private fun switch(app: VaniApp, w: WebView) {
         (w.parent as? ViewGroup)?.removeView(w)
         web = w
-        MorphPanel.show(app, "", frame(app, w), LinearLayout.LayoutParams.WRAP_CONTENT, 180_000L)
+        MorphPanel.show(app, "", frame(app, w), LinearLayout.LayoutParams.WRAP_CONTENT, 180_000L, wide = true)
     }
 }

@@ -69,7 +69,7 @@ object MorphPanel {
                     setOnClickListener { stay(); runCatching { FileTools.run(app, "open") { key -> if (key == "path") p else "" } } }
                 })
             }
-            show(app, if (body.childCount == 1 && k == "setting" && key in TOGGLES && on != null) "" else title, body, LinearLayout.LayoutParams.WRAP_CONTENT, if (k == "setting") 8000L else 20_000L)
+            show(app, if (body.childCount == 1 && k == "setting" && key in TOGGLES && on != null) "" else title, body, LinearLayout.LayoutParams.WRAP_CONTENT, if (k == "setting") 1500L else 20_000L)
         }
     }
 
@@ -81,25 +81,22 @@ object MorphPanel {
         BlackoutOverlay.panelMode(false, false)
     }
 
-    fun show(app: VaniApp, title: String, body: View, height: Int, ms: Long) {
+    fun show(app: VaniApp, title: String, body: View, height: Int, ms: Long, wide: Boolean = false) {
         close()
         val dark = BlackoutOverlay.black
         val box = LinearLayout(app).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(app, 14), dp(app, 10), dp(app, 14), dp(app, 10))
-            if (dark || !app.overlay.hasCard()) background = GradientDrawable().apply { cornerRadius = dp(app, 26).toFloat(); setColor(Color.parseColor(if (ink(app) == Color.parseColor("#111827")) "#FFFFFF" else "#15171C")); setStroke(dp(app, 1), Color.parseColor("#22FFFFFF")) }
+            background = GradientDrawable().apply { cornerRadius = dp(app, 26).toFloat(); setColor(Color.parseColor(if (ink(app) == Color.parseColor("#111827")) "#FFFFFF" else "#15171C")); setStroke(dp(app, 1), Color.parseColor("#22FFFFFF")) }
         }
         if (title.isNotBlank()) box.addView(label(app, title.replaceFirstChar { it.uppercase() }).apply {
             textSize = 15f; setTypeface(typeface, android.graphics.Typeface.BOLD); setPadding(0, 0, 0, dp(app, 8))
         })
         box.addView(body, LinearLayout.LayoutParams(-1, height))
-        box.alpha = 0f; box.scaleX = 0.92f; box.scaleY = 0.92f; box.translationY = -dp(app, 10).toFloat()
-        box.animate().alpha(1f).scaleX(1f).scaleY(1f).translationY(0f).setDuration(260L)
-            .setInterpolator(android.view.animation.OvershootInterpolator(1.1f)).start()
         view = box
         keepMs = ms
         BlackoutOverlay.panelMode(true, true)
-        app.overlay.morph(box)
+        app.overlay.morph(box, wide)
         stay()
     }
 
@@ -142,13 +139,11 @@ object MorphPanel {
         "other" to "M3 17v2h6v-2H3zM3 5v2h10V5H3zm10 16v-2h8v-2h-8v-2h-2v6h2zM7 9v2H3v2h4v2h2V9H7zm14 4v-2H11v2h10zm-6-4h2V7h4V5h-4V3h-2v6z",
     )
 
-    private fun iconView(c: Context, key: String): ImageView {
+    private fun iconView(c: Context, key: String): View {
         val name = if (key == "torch") "flashlight" else key
-        val path = androidx.core.graphics.PathParser.createPathFromPathData(ICONS[name] ?: ICONS.getValue("other"))
-        val shape = android.graphics.drawable.ShapeDrawable(android.graphics.drawable.shapes.PathShape(path, 24f, 24f))
-        shape.paint.color = Color.WHITE
-        shape.paint.isAntiAlias = true
-        return ImageView(c).apply { setImageDrawable(shape); setPadding(dp(c, 11), dp(c, 11), dp(c, 11), dp(c, 11)); scaleType = ImageView.ScaleType.FIT_XY }
+        return SvgIconView(c, ICONS[name] ?: ICONS.getValue("other"), filled = true).apply {
+            setPadding(dp(c, 11), dp(c, 11), dp(c, 11), dp(c, 11))
+        }
     }
 
     private fun round(color: Int, r: Float) = GradientDrawable().apply { setColor(color); cornerRadius = r }
@@ -168,7 +163,7 @@ object MorphPanel {
             sub.text = if (on) "On" else "Off"; sub.setTextColor(if (on) accent else ink(app)); sub.alpha = if (on) 1f else 0.55f
             icon.background = round(if (on) accent else grey, dp(app, 22).toFloat())
             track.background = round(if (on) accent else grey, dp(app, 16).toFloat())
-            thumb.animate().translationX(if (on) dp(app, 22).toFloat() else 0f).setDuration(160L).start()
+            thumb.translationX = if (on) dp(app, 22).toFloat() else 0f
         }
         paint()
         val names = LinearLayout(app).apply {
@@ -178,12 +173,7 @@ object MorphPanel {
         }
         return LinearLayout(app).apply {
             gravity = android.view.Gravity.CENTER_VERTICAL
-            background = round(if (ink(app) == Color.parseColor("#111827")) Color.parseColor("#0D111827") else Color.parseColor("#14FFFFFF"), dp(app, 22).toFloat())
-            setPadding(dp(app, 12), dp(app, 12), dp(app, 12), dp(app, 12))
-            setOnTouchListener { v, e ->
-                val s = if (e.actionMasked == android.view.MotionEvent.ACTION_DOWN) 0.97f else 1f
-                v.animate().scaleX(s).scaleY(s).setDuration(90L).start(); false
-            }
+            setPadding(dp(app, 4), dp(app, 8), dp(app, 4), dp(app, 4))
             addView(icon, LinearLayout.LayoutParams(dp(app, 44), dp(app, 44)))
             addView(names, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(app, 12) })
             addView(track, LinearLayout.LayoutParams(dp(app, 54), dp(app, 32)))
@@ -194,6 +184,7 @@ object MorphPanel {
                         put("key", kotlinx.serialization.json.JsonPrimitive(key))
                         put("value", kotlinx.serialization.json.JsonPrimitive(if (on) "on" else "off"))
                     })
+                    main.post { stay() }
                 }
             }
         }

@@ -122,7 +122,7 @@ private class EdgeGlowDrawable(color: Int, private val depth: Float) : Drawable(
 }
 
 /** 24x24 vector icon (solid or stroke); caches scaled Path outside onDraw. */
-private class SvgIconView(c: Context, d: String, private val filled: Boolean = false) : View(c) {
+internal class SvgIconView(c: Context, d: String, private val filled: Boolean = false) : View(c) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
         style = if (filled) Paint.Style.FILL else Paint.Style.STROKE
@@ -540,7 +540,6 @@ class OverlayManager(private val ctx: Context) {
             if (v == null) return
             surface.orientation = LinearLayout.VERTICAL
             surface.addView(v, LinearLayout.LayoutParams(dp(280), LinearLayout.LayoutParams.WRAP_CONTENT))
-            v.alpha = 0f; v.animate().alpha(1f).setDuration(180L).start()
         }
 
         fun applyLook(style: OverlayStyle, look: WidgetLook) {
@@ -831,12 +830,21 @@ class OverlayManager(private val ctx: Context) {
     fun hasCard() = card != null
 
     /** Puts a panel inside the orb card, or in the middle of the blackout screen. null removes it. */
-    fun morph(panel: View?) {
+    /** Pop-ups are their own window, placed directly under the main overlay card. With no card (or blackout) they sit mid-screen. */
+    fun morph(panel: View?, wide: Boolean = false) {
         floating?.let { runCatching { wm()?.removeView(it) } }; floating = null
-        val inCard = !BlackoutOverlay.black && card != null
-        card?.setPanel(if (inCard) panel else null)
-        if (panel == null || inCard || !canDraw()) return
-        val p = lp(Gravity.CENTER, 0).apply { width = dp(310) }
+        card?.setPanel(null)
+        if (!BlackoutOverlay.black) card?.visibility = View.VISIBLE
+        if (panel == null || !canDraw()) return
+        val dm = ctx.resources.displayMetrics
+        val w = if (wide) dm.widthPixels - dp(24) else dp(300)
+        val p = lp(Gravity.TOP or Gravity.START, 0).apply { width = w }
+        val c = card
+        if (c != null && !BlackoutOverlay.black && c.height > 0) {
+            val loc = IntArray(2); c.getLocationOnScreen(loc)
+            p.y = loc[1] + c.height - dp(6)
+            p.x = (loc[0] + c.width / 2 - w / 2).coerceIn(dp(12), (dm.widthPixels - w - dp(12)).coerceAtLeast(dp(12)))
+        } else { p.gravity = Gravity.CENTER; p.y = 0 }
         if (runCatching { wm()?.addView(panel, p) }.isSuccess) floating = panel
     }
 
