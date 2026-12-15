@@ -192,6 +192,11 @@ SWITCHES AND LOCKS: tapping one reports the state read from the screen before an
 HISTORY IS NOT PROOF: when the user asks again (do it again, send it again, same message) do it again with the tool. An earlier sent line, the Recent tasks list, the chat transcript or your own earlier words never mean the current request is done. Never say you have already done something unless a tool result in THIS turn proved it, and never refuse a repeated request.
 RIGHT PLACE FIRST: before typing or sending in any chat, the title on the attached screen must be the person the user named. If it is another chat or a group, do not type: open the right one or say what you see. Type into a field only after the screen shows it is the intended field.
 DONE MEANS VERIFIED: say a task is done only when the last tool result had ok=true and does not say NOT confirmed, and the attached screen (or the control tool's result text) shows the effect. Otherwise say plainly what you could not confirm and try another way; never say done, ho gaya or kar diya on a guess.
+NO FILLER, NO INVENTED PROGRESS: never say you are "processing", "continuing", "still working" or that a "session timed out". Either your next action is a tool call, made now, or you tell the user plainly what is blocking you and what you need. If the same step failed twice, stop repeating it: say what you see and try a different way or ask.
+SPEAK AFTER THE RESULT: do not say sent, done, opened or saved in the same turn as the tool call. Wait for the result. If a result contradicts what you already said, correct it at once ("that did not go through").
+APPS: if find_apps or launch_app says AMBIGUOUS or UNSURE, ask the user which app they mean. Never fall back to a web search or open the closest guess.
+FIELDS: type only into the field that belongs to the task. A web form field (a file name, a repo name) is not the browser address bar: tap it first, then type. If paste says no focused input, tap into the editor area, then paste again.
+FRESH IDS: after any action that changes the screen, use element numbers from the newest result only.
 When you finish a task, say so in one short sentence. If the user says stop or goodbye, call end_session."""
         /** Tools whose result is self-contained: no screen is read or sent after them (saves 0.5 - 2 s per command). */
         private val CONTROL_ONLY = setOf("system_action", "call", "send_sms", "read_sms", "read_notifications", "read_calendar", "add_event", "remind_me", "dnd_for", "call_log", "redial", "call_back", "answer_call", "end_call", "speaker", "set_ask_before_send", "set_auto_pin_pay", "remember_rule", "forget_rule", "list_rules", "contacts", "files", "smart_cleanup", "photos", "file_search", "organizer", "contact_groups", "contact_notes", "clipboard_history", "app_control", "call_stats", "block_number", "delete_texts", "save_password", "set_theme_color", "rename_skill", "save_skill", "task_start", "end_session", "switch_mode", "vani_settings", "device_state", "vani_timer", "vani_todo", "window_manage", "list_skills", "forget_skill", "check_downloads", "git_manage")
@@ -970,8 +975,8 @@ When you finish a task, say so in one short sentence. If the user says stop or g
                 "op" to "find|add|edit|add_number|remove_number|delete|undo|favorite|duplicates|merge|list|open", "name" to "The contact's name as the user said it, or a number, to find an existing contact",
                 "number" to "Phone number (add, add_number, remove_number)", "email" to "Email (add)", "company" to "Company (add)", "note" to "Note (add)",
                 "field" to "For edit: name, number, email, company, note or nickname", "value" to "For edit: the new value. For add_number/remove_number: the number. For favorite: on or off", "label" to "For add_number: mobile, home or work", required = listOf("op")),
-            decl("files", "Phone file manager and file manipulation, done by the phone itself with no screen taps. op: list, info, storage (space used and free), biggest, recent, find, read, mkdir, create (new text file), write, append, rename, copy, move, delete (goes to a trash, can be restored), trash, restore, empty_trash, undo (undo the last change), zip, unzip, duplicates, delete_duplicates, open, share. path may be a folder name like Downloads, DCIM, Camera, Documents, a file name, or a full path. For many files use pattern (like *.apk, or by kind: type:images, type:videos, type:audio, type:pdf, type:docs, type:archives, type:apks), older_days or min_mb instead of one path. Deleted items stay in the trash 30 days, then are removed automatically. If the result says CONFIRM, tell the user and call again with confirmed=true only after they say yes.",
-                "op" to "list|info|storage|biggest|recent|find|read|mkdir|create|write|append|rename|copy|move|delete|trash|restore|empty_trash|undo|zip|unzip|duplicates|delete_duplicates|open|share",
+            decl("files", "Phone file manager and file manipulation, done by the phone itself with no screen taps. op: list, info, storage (space used and free), biggest, recent, find, read, mkdir, create (new text file), write, append, rename, copy, move, delete (goes to a trash, can be restored), trash, restore, empty_trash, undo (undo the last change), zip, unzip, duplicates, delete_duplicates, open, share, open_manager (show the file manager sheet), close_manager. Every file task shows itself live in a small file manager sheet that pops up on its own; the user dismisses it by tapping outside it or saying close. Names are matched forgivingly (case, spaces, dashes, a missing extension, one typo), so pass the name as the user said it, and if the result says AMBIGUOUS ask which one. find ranks by best match and shows the results on screen. path may be a folder name like Downloads, DCIM, Camera, Documents, a file name, or a full path. For many files use pattern (like *.apk, or by kind: type:images, type:videos, type:audio, type:pdf, type:docs, type:archives, type:apks), older_days or min_mb instead of one path. Deleted items stay in the trash 30 days, then are removed automatically. If the result says CONFIRM, tell the user and call again with confirmed=true only after they say yes.",
+                "op" to "list|info|storage|biggest|recent|find|read|mkdir|create|write|append|rename|copy|move|delete|trash|restore|empty_trash|undo|zip|unzip|duplicates|delete_duplicates|open|share|open_manager|close_manager",
                 "path" to "File or folder: a place (Downloads, Camera, Documents), a name, or a full path", "to" to "Destination folder for copy, move, unzip", "name" to "New name (rename, mkdir, create, zip) or name to restore",
                 "text" to "Text for create, write, append", "pattern" to "Wildcard such as *.pdf or part of a name, to act on many files", "older_days" to "Only files older than this many days", "min_mb" to "Only files at least this many MB",
                 "sort" to "For list: name, date or size", "app" to "For share: whatsapp, telegram, gmail, drive, bluetooth; empty shows all apps", "confirmed" to "true only after the user said yes to a CONFIRM question", required = listOf("op")),
@@ -1213,6 +1218,22 @@ When you finish a task, say so in one short sentence. If the user says stop or g
             .firstOrNull()?.packageName
     }
 
+    /** Null when the name clearly points at one app. Otherwise a message that makes the assistant ask instead of opening the wrong app. */
+    private suspend fun appDoubt(q: String): String? = withContext(Dispatchers.IO) {
+        val ql = q.trim()
+        if (ql.isBlank() || ql.contains('.') || genericApps.containsKey(ql.lowercase()) || ContactBook.findApp(app, ql.lowercase())?.let { app.repo.isInstalled(it) } == true) return@withContext null
+        val l = app.repo.installedApps()
+        if (l.any { it.label.equals(ql, true) }) return@withContext null
+        val ranked = l.map { it to NameMatch.score(it.label, ql) }.filter { it.second >= 50 }.sortedByDescending { it.second }
+        if (ranked.isEmpty()) return@withContext null   // nothing close: the normal speech-error matching decides
+        val top = ranked.filter { it.second >= ranked[0].second - 5 }
+        when {
+            top.size > 1 && ranked[0].second < 85 -> "AMBIGUOUS: ${top.size} apps could be \"$ql\": " + top.take(5).joinToString("; ") { it.first.label } + ". Nothing was opened. Ask the user which one."
+            ranked[0].second <= 55 && ql.length <= 6 -> "UNSURE: the only app that contains \"$ql\" is ${ranked[0].first.label}, which is a weak match. Nothing was opened. Ask the user if they mean it; do not search the web instead."
+            else -> null
+        }
+    }
+
     private fun parseKv(s: String): Map<String, String> = s.split(';', '|').mapNotNull {
         val i = it.indexOf('='); if (i <= 0) null else it.substring(0, i).trim() to it.substring(i + 1).trim()
     }.toMap()
@@ -1450,6 +1471,7 @@ When you finish a task, say so in one short sentence. If the user says stop or g
                 "launch_app" -> {
                     val q = s("appName").ifBlank { s("packageName") }
                     desc = "Open $q"
+                    appDoubt(q)?.let { throw StepFailure(it) }
                     val pkg = resolvePackage(q) ?: throw StepFailure("No installed app matches \"$q\".")
                     val fo = fastOpened
                     if (s("fast") != "true" && drv.currentPackage() == pkg && fo == null) {
@@ -1954,8 +1976,10 @@ When you finish a task, say so in one short sentence. If the user says stop or g
                 "find_apps" -> {
                     val q = s("query").trim().ifBlank { throw StepFailure("Which app name should I look for?") }
                     desc = "Find apps"
-                    val hits = app.repo.installedApps().filter { it.label.contains(q, true) || it.packageName.contains(q, true) }.take(12)
-                    if (hits.isEmpty()) "No installed app matches \"$q\"." else hits.joinToString("\n") { "${it.label} = ${it.packageName}" }
+                    val hits = app.repo.installedApps().map { it to maxOf(NameMatch.score(it.label, q), if (it.packageName.contains(q, true)) 40 else 0) }.filter { it.second > 0 }.sortedByDescending { it.second }
+                    if (hits.isEmpty()) "No installed app matches \"$q\"."
+                    else hits.take(12).joinToString("\n") { "${it.first.label} = ${it.first.packageName}" } +
+                        (if (hits.size > 1 && hits[0].second < 85) "\nNone of these is an exact match for \"$q\": ask the user which one they mean before opening anything." else "")
                 }
                 "telegram_message" -> {
                     val who = s("contact").trim().ifBlank { throw StepFailure("Whose Telegram chat should I open?") }

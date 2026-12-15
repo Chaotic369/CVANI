@@ -15,6 +15,8 @@ import android.speech.tts.UtteranceProgressListener
 import android.util.Log
 import com.google.mediapipe.tasks.genai.llminference.LlmInference
 import com.vani.app.VaniApp
+import com.vani.app.executor.FileManagerOverlay
+import com.vani.app.executor.FileTools
 import com.vani.app.executor.OverlayManager
 import com.vani.app.executor.VaniAccessibilityService
 import com.vani.app.gemini.FnCall
@@ -1449,6 +1451,44 @@ Tools: switch_mode(mode), vani_settings(action,key,value), window_manage(action,
     private val CREATE_STEP = Regex("^(?:create|make)(?: a| an| the)?(?: new)?(?: (folder|text file|file))?(?: name[d]?| called)? (.+?)(?: inside(?: it)?)?$", RegexOption.IGNORE_CASE)
 
     /** "open file manager open download create folder bca create sem 1 create notes.txt": each step in order, any app, offline. */
+    /** "open file manager, open downloads, create folder bca, create sem 1": done by the phone itself, shown live in the file sheet (no screen taps). */
+    private suspend fun runFileWorkflow(steps: List<String>, mySeq: Int): Boolean {
+        fun fileTool(op: String, vararg kv: Pair<String, String>) = FileTools.run(app, op) { k -> kv.firstOrNull { it.first == k }?.second ?: "" }
+        fun norm(p: String) = if (p == "/") "" else p.trim('/')
+        var cwd = ""; var kind = "folder"
+        for (step in steps) {
+            if (!active || mySeq != turnSeq) return true
+            val low = step.lowercase().trim()
+            val create = CREATE_STEP.matchEntire(step)
+            val failed = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                try {
+                    when {
+                        Regex("(?:open|show) (?:the )?(?:file manager|files)").matches(low) -> fileTool("open_manager")
+                        Regex("(?:go )?(?:back|up)").matches(low) -> { cwd = cwd.substringBeforeLast('/', ""); fileTool("list", "path" to cwd.ifBlank { "root" }) }
+                        create != null -> {
+                            if (create.groupValues[1].isNotBlank()) kind = create.groupValues[1].lowercase()
+                            val name = create.groupValues[2].trim()
+                            if (name.contains('.')) kind = "file"
+                            if (kind == "folder") { fileTool("mkdir", "path" to cwd.ifBlank { "root" }, "name" to name); cwd = if (cwd.isBlank()) name else "$cwd/$name" }   // go inside, so the next item is created in it
+                            else fileTool("create", "path" to cwd.ifBlank { "root" }, "name" to name, "text" to "")
+                        }
+                        else -> {
+                            val target = step.replace(Regex("^(?:open|go to|show)(?: the)? ", RegexOption.IGNORE_CASE), "")
+                            val fo = FileTools.ops(app)
+                            val f = runCatching { fo.resolve(if (cwd.isBlank()) target else "$cwd/$target") }.getOrElse { fo.resolve(target) }
+                            if (f.isDirectory) { cwd = norm(fo.displayPath(f)); fileTool("list", "path" to cwd.ifBlank { "root" }) } else fileTool("open", "path" to fo.displayPath(f))
+                        }
+                    }
+                    null
+                } catch (e: Exception) { e.message ?: "failed" }
+            }
+            if (failed != null) { say(failed.removePrefix("FAILED: ").take(120), false); return true }
+            delay(250L)
+        }
+        confirmQuietly("Done.")
+        return true
+    }
+
     private suspend fun tryWorkflow(said: String, mySeq: Int): Boolean {
         val line = said.trim().trimEnd('.', '!')
         if (!Regex("\\b(create|make)\\b.*|\\b(folder|file)\\b", RegexOption.IGNORE_CASE).containsMatchIn(line) ||
@@ -1456,6 +1496,7 @@ Tools: switch_mode(mode), vani_settings(action,key,value), window_manage(action,
         val steps = line.split(STEP_SPLIT).map { it.trim() }.filter { it.isNotEmpty() }
         if (steps.none { CREATE_STEP.matches(it) }) return false
         logBrain("rules", "workflow of ${steps.size}", said)
+        if (FileManagerOverlay.isOpen || steps.first().matches(Regex("(?:open|show) (?:the )?(?:file manager|files)", RegexOption.IGNORE_CASE))) return runFileWorkflow(steps, mySeq)
 
         suspend fun tool(n: String, vararg kv: Pair<String, String>) =
             live.runLocalTool(n, buildJsonObject { kv.forEach { (k, v) -> put(k, v) } }).first

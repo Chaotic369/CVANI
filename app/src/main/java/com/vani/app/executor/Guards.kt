@@ -164,7 +164,9 @@ object Guards {
         const val REFUSAL = "The only field I could use is the browser address bar, so nothing was typed. " +
             "The field you want is not exposed as editable: tap it first. To go to a web page use open_url."
 
-        fun matches(n: UiNode): Boolean = n.viewId?.substringAfterLast('/')?.let { it in ids } == true
+        private val hint = Regex("(?i)search (google|or type)|type (a )?(web )?(address|url)|search or type")
+        fun matches(n: UiNode): Boolean = n.viewId?.substringAfterLast('/')?.let { it in ids } == true ||
+            ((n.showingHint || n.text.isNullOrBlank()) && listOfNotNull(n.text, n.contentDesc).any { hint.containsMatchIn(it) })   // Chrome's "Search Google or type URL" even when its id is hidden
         fun requested(t: Target?): Boolean =
             t != null && listOfNotNull(t.text, t.contentDesc, t.viewId).any { asked.containsMatchIn(it) }
     }

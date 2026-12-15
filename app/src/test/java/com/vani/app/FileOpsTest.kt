@@ -17,7 +17,7 @@ class FileOpsTest {
     @Test fun aliasesAndAmbiguity() {
         val (_, fo) = setup()
         assertEquals("Download", fo.resolve("downloads").name); assertEquals("Download", fo.resolve("डाउनलोड").name)
-        try { fo.resolve("report"); fail() } catch (e: FileFailure) { assertTrue(e.message!!.startsWith("AMBIGUOUS")) }
+        assertEquals("report.pdf", fo.resolve("report").name); try { fo.resolve("repor"); fail() } catch (e: FileFailure) { assertTrue(e.message!!.startsWith("AMBIGUOUS")) }
         try { fo.resolve("/etc/passwd"); fail() } catch (e: FileFailure) { assertTrue(e.message!!.contains("outside")) }
     }
     @Test fun moveCopyRenameNeverOverwrite() {

@@ -60,6 +60,28 @@ class FileOps(val root: File, val trash: File) {
         else Regex(Regex.escape(p), RegexOption.IGNORE_CASE)
     }
 
+    // ---------- live events (the file overlay listens to these) ----------
+    class FileEvent(val kind: String, val path: String, val from: String = "")
+    /** Called after every verified change so a screen can show it as it happens. kind: mkdir, create, write, rename, move, copy, delete, restore, zip, unzip, refresh. */
+    @Volatile var onChange: ((FileEvent) -> Unit)? = null
+    private fun emit(kind: String, f: File, from: String = "") { runCatching { onChange?.invoke(FileEvent(kind, rel(f), from)) } }
+
+    // ---------- name matching that survives speech-to-text ----------
+    fun score(name: String, said: String): Int = NameMatch.score(name, said)
+
+    /** Best matches first (score, then shallower, then newest). Files and folders under [dir]. */
+    fun search(dir: File, said: String, olderDays: Int = 0, minMB: Double = 0.0, limit: Int = 200, dirsOnly: Boolean = false, filesOnly: Boolean = false): List<File> {
+        val base = inside(dir)
+        val cutoff = if (olderDays > 0) System.currentTimeMillis() - olderDays * 86_400_000L else Long.MAX_VALUE
+        return walk(base).filter { (!dirsOnly || it.isDirectory) && (!filesOnly || it.isFile) && it.lastModified() <= cutoff && (minMB <= 0.0 || it.isDirectory || it.length() >= minMB * 1048576) }
+            .map { it to score(it.name, said) }.filter { it.second > 0 }.toList()
+            .sortedWith(compareByDescending<Pair<File, Int>> { it.second }.thenBy { it.first.relativeTo(base).path.count { c -> c == File.separatorChar } }.thenByDescending { it.first.lastModified() })
+            .take(limit).map { it.first }
+    }
+
+    /** A folder or file by its path under the storage root ("" = the root). Never leaves the storage. */
+    fun at(relPath: String): File = inside(File(rootC, relPath.trim().trimStart('/')))
+
     // ---------- paths ----------
     private fun inside(f: File): File {
         val c = f.canonicalFile
@@ -104,14 +126,31 @@ class FileOps(val root: File, val trash: File) {
             val first = s.substringBefore('/').lowercase()
             ALIASES[first]?.let { a -> File(File(rootC, a), s.substringAfter('/')).takeIf { it.exists() }?.let { return inside(it) } }
         }
-        val hits = (walk(base).filter { it.name.contains(s, true) }.toList().ifEmpty { if (base != rootC) walk(rootC).filter { it.name.contains(s, true) }.toList() else emptyList() })
-        val exact = hits.filter { it.name.equals(s, true) }
-        return when {
-            exact.size == 1 -> exact[0]
-            hits.size == 1 -> hits[0]
-            hits.isEmpty() -> throw FileFailure("FAILED: nothing named \"$s\" was found.")
-            else -> throw FileFailure("AMBIGUOUS: ${hits.size} items match \"$s\": " + hits.sortedByDescending { it.lastModified() }.take(6).joinToString("; ") { rel(it) } + ". Ask the user which one, then call again with its full path.")
+        // a path typed or said piece by piece: "downloads/trip photos/day 1"
+        if (s.contains('/')) {
+            var cur: File? = null
+            for ((i, seg) in s.split('/').filter { it.isNotBlank() }.withIndex()) {
+                val dir = cur ?: base
+                val first = if (i == 0) ALIASES[seg.lowercase()] else null
+                cur = if (first != null) File(rootC, first).takeIf { it.exists() }
+                else dir.listFiles()?.map { it to score(it.name, seg) }?.filter { it.second > 0 }?.maxByOrNull { it.second }?.first
+                if (cur == null) break
+            }
+            if (cur != null && cur.exists()) return inside(cur)
         }
+        fun rank(root: File) = walk(root).map { it to score(it.name, s) }.filter { it.second > 0 }.toList()
+        var hits = rank(base)
+        if (hits.isEmpty() && base != rootC) hits = rank(rootC)
+        if (hits.isEmpty()) throw FileFailure("FAILED: nothing named \"$s\" was found.")
+        val best = hits.maxOf { it.second }
+        var top = hits.filter { it.second == best }.map { it.first }
+        if (top.size > 1) {   // same quality: the one nearest the top wins, if it is alone there
+            fun depth(f: File) = f.canonicalFile.path.count { it == File.separatorChar }
+            val d = top.minOf { depth(it) }; val near = top.filter { depth(it) == d }
+            if (near.size == 1) top = near
+        }
+        return if (top.size == 1) top[0]
+        else throw FileFailure("AMBIGUOUS: ${top.size} items match \"$s\": " + top.sortedByDescending { it.lastModified() }.take(6).joinToString("; ") { rel(it) } + ". Ask the user which one, then call again with its full path.")
     }
 
     fun dirFor(spec: String, create: Boolean = false): File {
@@ -121,6 +160,7 @@ class FileOps(val root: File, val trash: File) {
         val target = if (spec.startsWith("/")) File(spec) else if (ALIASES.containsKey(first)) File(File(rootC, ALIASES[first]!!), spec.substringAfter('/', "")) else File(rootC, spec)
         inside(target).mkdirs()
         if (!target.isDirectory) throw FileFailure("FAILED: could not create the folder ${spec}.")
+        emit("mkdir", target.canonicalFile)
         return target.canonicalFile
     }
 
@@ -154,15 +194,16 @@ class FileOps(val root: File, val trash: File) {
         return "Storage: ${human(t - free)} used of ${human(t)}, ${human(free)} free. Biggest folders: " + tops.joinToString("; ") { "${it.first} ${human(it.second)}" } + "." + truncNote()
     }
 
+    fun biggestFiles(dir: File, n: Int = 8): List<File> { truncated = false; return walk(dir).filter { it.isFile }.sortedByDescending { it.length() }.take(n).toList() }
+    fun recentFiles(dir: File, n: Int = 8): List<File> { truncated = false; return walk(dir).filter { it.isFile }.sortedByDescending { it.lastModified() }.take(n).toList() }
+
     fun biggest(dir: File, n: Int = 8): String {
-        truncated = false
-        val l = walk(dir).filter { it.isFile }.sortedByDescending { it.length() }.take(n).toList()
+        val l = biggestFiles(dir, n)
         return if (l.isEmpty()) "No files in ${rel(dir)}." else "Biggest files in ${rel(dir)}: " + l.joinToString("; ") { "${rel(it)} ${human(it.length())}" } + truncNote()
     }
 
     fun recent(dir: File, n: Int = 8): String {
-        truncated = false
-        val l = walk(dir).filter { it.isFile }.sortedByDescending { it.lastModified() }.take(n).toList()
+        val l = recentFiles(dir, n)
         return if (l.isEmpty()) "No files in ${rel(dir)}." else "Newest in ${rel(dir)}: " + l.joinToString("; ") { "${rel(it)} (${human(it.length())})" } + truncNote()
     }
 
@@ -214,6 +255,7 @@ class FileOps(val root: File, val trash: File) {
         val d = File(parent, name); val existed = d.exists()
         if (!existed) d.mkdirs()
         if (!d.isDirectory) throw FileFailure("FAILED: could not create the folder $name in ${rel(parent)}.")
+        if (!existed) emit("mkdir", d)
         if (!existed) remember("create folder $name") { if (d.list().isNullOrEmpty()) { d.delete(); "Removed the empty folder $name." } else "The folder $name is no longer empty, so I left it." }
         return "VERIFIED: ${if (existed) "folder already existed" else "created folder"} ${rel(d)}."
     }
@@ -223,6 +265,7 @@ class FileOps(val root: File, val trash: File) {
         val backup = if (f.exists() && !append) f.readBytes() else null
         if (append) f.appendText(text) else f.writeText(text)
         if (!f.exists()) throw FileFailure("FAILED: ${f.name} was not written.")
+        emit(if (before < 0) "create" else "write", f)
         remember("write ${f.name}") { if (backup != null) { f.writeBytes(backup); "Restored the old text of ${f.name}." } else if (before < 0) { f.delete(); "Removed the new file ${f.name}." } else "Cannot undo an append." }
         return "VERIFIED: ${rel(f)} now has ${human(f.length())}."
     }
@@ -233,6 +276,7 @@ class FileOps(val root: File, val trash: File) {
         if (to.exists()) throw FileFailure("FAILED: ${rel(to)} already exists. Choose another name.")
         val old = f.name
         if (!f.renameTo(to) || !to.exists() || f.exists()) throw FileFailure("FAILED: could not rename $old.")
+        emit("rename", to, "${rel(to.parentFile)}/$old".replace("//", "/"))
         remember("rename $old") { if (to.renameTo(File(to.parentFile, old))) "Renamed it back to $old." else "Could not rename it back." }
         return "VERIFIED: renamed $old to ${rel(to)}."
     }
@@ -250,6 +294,7 @@ class FileOps(val root: File, val trash: File) {
         val to = uniqueTarget(dir, src.name); val from = src.canonicalFile
         moveRaw(src, to)
         if (!to.exists() || src.exists()) throw FileFailure("FAILED: ${from.name} did not move.")
+        emit("move", to, rel(from))
         remember("move ${from.name}") { moveRaw(to, from); "Moved ${from.name} back to ${rel(from.parentFile)}." }
         return "VERIFIED: moved ${from.name} to ${rel(to)} and it is gone from the old place."
     }
@@ -259,6 +304,7 @@ class FileOps(val root: File, val trash: File) {
         val to = uniqueTarget(dir, newName ?: src.name)
         if (src.isDirectory) src.copyRecursively(to, false) else src.copyTo(to, false)
         if (!to.exists() || sizeOf(to) != sizeOf(src)) throw FileFailure("FAILED: the copy of ${src.name} is incomplete.")
+        emit("copy", to, rel(src))
         remember("copy ${src.name}") { delete(to, quiet = true); "Removed the copy ${to.name} (it is in the trash)." }
         return "VERIFIED: copied ${src.name} to ${rel(to)} (${human(sizeOf(to))})."
     }
@@ -274,6 +320,7 @@ class FileOps(val root: File, val trash: File) {
         moveRaw(orig, dest)
         if (orig.exists() || !dest.exists()) throw FileFailure("FAILED: ${orig.name} was not deleted.")
         index.appendText("$id\t${orig.path}\t${System.currentTimeMillis()}\n")
+        emit("delete", orig)
         if (!quiet) remember("delete ${orig.name}") { restore(orig.name) }
         return "VERIFIED: deleted ${orig.name} (${human(size)}); it is in the Vani trash and can be restored."
     }
@@ -305,14 +352,15 @@ class FileOps(val root: File, val trash: File) {
         moveRaw(item, to); slot.deleteRecursively()
         index.writeText(index.readLines().filterNot { it.startsWith(e[0] + "\t") }.joinToString("\n", postfix = "\n"))
         if (!to.exists()) throw FileFailure("FAILED: could not restore ${orig.name}.")
+        emit("restore", to)
         return "VERIFIED: restored ${orig.name} to ${rel(to)}."
     }
 
-    fun emptyTrash(): String { val n = entries().size; trash.deleteRecursively(); return "VERIFIED: permanently deleted $n items from the trash." }
+    fun emptyTrash(): String { val n = entries().size; trash.deleteRecursively(); emit("refresh", rootC); return "VERIFIED: permanently deleted $n items from the trash." }
 
     fun undoLast(): String {
         val (d, run) = undo.removeLastOrNull() ?: throw FileFailure("FAILED: nothing to undo in this session.")
-        return "Undid: $d. " + run()
+        return "Undid: $d. " + run().also { emit("refresh", rootC) }
     }
 
     // ---------- zip ----------
@@ -332,6 +380,7 @@ class FileOps(val root: File, val trash: File) {
             }
         }
         if (!target.exists() || target.length() == 0L) throw FileFailure("FAILED: the zip was not created.")
+        emit("zip", target)
         remember("zip ${target.name}") { delete(target, quiet = true); "Removed ${target.name}." }
         return "VERIFIED: created ${rel(target)} (${human(target.length())})."
     }
@@ -361,6 +410,7 @@ class FileOps(val root: File, val trash: File) {
                 }
             }
         } catch (t: Throwable) { out.deleteRecursively(); throw t }
+        emit("unzip", out)
         remember("unzip ${zip.name}") { delete(out, quiet = true); "Removed the unzipped folder ${out.name}." }
         return "VERIFIED: unzipped $n files into ${rel(out)}."
     }
