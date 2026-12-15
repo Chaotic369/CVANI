@@ -70,6 +70,7 @@ android {
     }
     androidResources { noCompress += listOf("onnx", "task", "tflite", "bin") }
     testOptions { unitTests.isReturnDefaultValues = true }
+    packaging { resources { excludes += listOf("META-INF/DEPENDENCIES", "META-INF/LICENSE*", "META-INF/NOTICE*", "OSGI-INF/**", "plugin.properties", "about.html") } }
 }
 dependencies {
     implementation(libs.androidx.core.ktx)
@@ -92,6 +93,7 @@ dependencies {
     implementation(libs.mlkit.text)
     implementation("com.google.mediapipe:tasks-genai:0.10.22")
     implementation(files(sherpaAar))
+    implementation(libs.jgit)
     testImplementation(libs.junit)
     testImplementation(libs.coroutines.test)
 }

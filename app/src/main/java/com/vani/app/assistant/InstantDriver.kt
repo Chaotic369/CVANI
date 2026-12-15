@@ -69,9 +69,14 @@ class InstantDriver(private val app: VaniApp, private val live: LiveSession) {
         engine.reset()
     }
 
+    /**
+     * The app a search belongs to. An app Vani opened a moment ago wins (the window may not have switched yet);
+     * after that the app really in front wins, so opening Play Store or YouTube yourself is understood too.
+     */
     private fun contextPkg(): String? {
-        if (System.currentTimeMillis() - lastPkgAt < 60_000L) lastPkg?.let { return it }
-        return runCatching { VaniAccessibilityService.instance?.rootInActiveWindow?.packageName?.toString() }.getOrNull()
+        val age = System.currentTimeMillis() - lastPkgAt
+        if (age < 3_000L) lastPkg?.let { return it }
+        return SearchRoute.frontPackage() ?: lastPkg?.takeIf { age < 15_000L }
     }
 
     private suspend fun tool(name: String, args: JsonObject): Boolean = live.runLocalTool(name, args).also { if (!it.first) why = it.second }.first
@@ -85,8 +90,15 @@ class InstantDriver(private val app: VaniApp, private val live: LiveSession) {
         is InstantStep.Ctl -> tool(s.control.tool, buildJsonObject { s.control.args.forEach { (k, v) -> put(k, v) } })
         is InstantStep.Act -> tool("run_skill", buildJsonObject { put("name", s.action.name) })
         is InstantStep.Search -> {
-            val route = SearchRoute.resolve(s.query, s.target, contextPkg(), s.play)
-            if (route != null && !live.isOffScreen() && InstantControls.view(app, route.url, route.pkg)) {
+            val front = contextPkg()
+            val route = SearchRoute.resolve(s.query, s.target, front, s.play)
+            // "play X" opens the video itself, not a page of results.
+            if (s.play && SearchRoute.effectiveTarget(s.target, front, true) == "youtube" && !live.isOffScreen() &&
+                SongPlay.play(app, SongPlay.clean(s.query).ifBlank { s.query })) {
+                lastPkg = "com.google.android.youtube"; lastPkgAt = System.currentTimeMillis()
+                true
+            }
+            else if (route != null && !live.isOffScreen() && InstantControls.view(app, route.url, route.pkg)) {
                 route.pkg?.let { lastPkg = it; lastPkgAt = System.currentTimeMillis() }
                 true
             } else tool("web_search", buildJsonObject { put("query", s.query) })

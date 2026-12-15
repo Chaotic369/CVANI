@@ -129,6 +129,9 @@ internal class SvgIconView(c: Context, d: String, private val filled: Boolean = 
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
     }
+    var tint: Int
+        get() = paint.color
+        set(v) { paint.color = v; invalidate() }
     private var currentData = d
     private var rawPath: Path = (PathParser.createPathFromPathData(d) ?: Path()).apply {
         if (filled) fillType = Path.FillType.EVEN_ODD
@@ -837,7 +840,7 @@ class OverlayManager(private val ctx: Context) {
         if (!BlackoutOverlay.black) card?.visibility = View.VISIBLE
         if (panel == null || !canDraw()) return
         val dm = ctx.resources.displayMetrics
-        val w = if (wide) dm.widthPixels - dp(24) else dp(300)
+        val w = if (panel.tag == "compact") dp(220) else if (wide) dm.widthPixels - dp(24) else dp(300)
         val p = lp(Gravity.TOP or Gravity.START, 0).apply { width = w }
         val c = card
         if (c != null && !BlackoutOverlay.black && c.height > 0) {

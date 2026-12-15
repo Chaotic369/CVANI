@@ -18,6 +18,7 @@ porcupine = "3.0.2"
 tflite = "2.16.1"
 mlkitText = "16.0.1"
 junit = "4.13.2"
+jgit = "5.13.5.202508271544-r"
 
 [libraries]
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
@@ -44,6 +45,7 @@ mlkit-text = { module = "com.google.mlkit:text-recognition", version.ref = "mlki
 porcupine = { module = "ai.picovoice:porcupine-android", version.ref = "porcupine" }
 tflite = { module = "org.tensorflow:tensorflow-lite", version.ref = "tflite" }
 junit = { module = "junit:junit", version.ref = "junit" }
+jgit = { module = "org.eclipse.jgit:org.eclipse.jgit", version.ref = "jgit" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

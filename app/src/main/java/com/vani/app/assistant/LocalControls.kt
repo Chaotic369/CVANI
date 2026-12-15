@@ -135,7 +135,8 @@ object LocalControls {
     private val rxStorage = Regex("""^(?:how much )?(?:storage|space)(?: is)?(?: left| free| available)?$|^how much (?:storage|space) (?:is )?(?:left|free|available)$""")
     private val rxCharging = Regex("""^(?:am i charging|is (?:my )?phone charging|charging status|is it charging)$""")
     private val rxCalc = Regex("""^(?:calculate |calculator |what s |what is |whats )?(\d+(?:\.\d+)?) (plus|minus|times|multiplied by|x|into|divided by|over) (\d+(?:\.\d+)?)$""")
-    private val rxYoutube = Regex("""^(?:search |find |play )(.+?) (?:on|in) youtube$""")
+    // "play X on youtube" is not here on purpose: SongPlay opens the video itself instead of a results page.
+    private val rxYoutube = Regex("""^(?:search |find )(.+?) (?:on|in) youtube$""")
     private val rxMaps = Regex("""^(?:search |find )(.+?) (?:on|in) (?:google )?maps$|^(?:navigate|directions?) to (.+)$""")
     private val rxSite = Regex("""^(?:open|go to|visit) (?:www )?([a-z0-9-]+)(?: dot | )(com|org|net|io|edu|gov)$""")
     private val rxGoogle = Regex("""^(?:google|search(?: google)?(?: for)?) (.+)$""")

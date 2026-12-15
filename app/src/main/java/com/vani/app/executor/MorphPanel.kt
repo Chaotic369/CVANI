@@ -27,15 +27,6 @@ object MorphPanel {
         else -> null
     }
 
-    /** Plain web searches open inside the panel. Returns false when there is no overlay to show it on. */
-    fun browse(app: VaniApp, name: String, a: JsonObject): Boolean {
-        val q = arg(a, "query")
-        if (name != "web_search" || q.isBlank() || listOf("app", "site", "engine").any { arg(a, it).isNotBlank() }) return false
-        if (!app.overlay.canMorph()) return false
-        main.post { MiniBrowser.load(app, MiniBrowser.google(q)) }
-        return true
-    }
-
     fun start(app: VaniApp, name: String, a: JsonObject) {
         val k = kind(name) ?: return
         main.post {
@@ -49,6 +40,7 @@ object MorphPanel {
         main.post {
             val title = arg(a, "action").ifBlank { arg(a, "key") }.ifBlank { arg(a, "query") }.ifBlank { name }.replace('_', ' ')
             val body = LinearLayout(app).apply { orientation = LinearLayout.VERTICAL }
+            if (k == "setting" && ok && arg(a, "key").ifBlank { arg(a, "action") }.lowercase() in TOGGLES) body.tag = "compact"
             val paths = if (k == "files") Regex("(?m)^(.+?) \\([^)]*\\):").findAll(note).map { it.groupValues[1] }.take(5).toList() else emptyList()
             val key = arg(a, "key").ifBlank { arg(a, "action") }.lowercase()
             val on = if (k == "setting") state(app, key) ?: fromText(arg(a, "value"), note) else null
@@ -57,7 +49,7 @@ object MorphPanel {
             } else if (k == "setting") {
                 body.addView(LinearLayout(app).apply {
                     gravity = android.view.Gravity.CENTER_VERTICAL
-                    addView(iconView(app, key).apply { background = round(Color.parseColor("#59808691"), dp(app, 22).toFloat()) }, LinearLayout.LayoutParams(dp(app, 44), dp(app, 44)))
+                    addView(iconView(app, key), LinearLayout.LayoutParams(dp(app, 30), dp(app, 30)))
                     addView(label(app, (if (ok) "" else "✕ ") + note.removePrefix("VERIFIED: ").take(90)), LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(app, 12) })
                 })
             } else if (paths.isEmpty()) {
@@ -93,6 +85,11 @@ object MorphPanel {
             textSize = 15f; setTypeface(typeface, android.graphics.Typeface.BOLD); setPadding(0, 0, 0, dp(app, 8))
         })
         box.addView(body, LinearLayout.LayoutParams(-1, height))
+        val compact = body.tag == "compact"
+        if (compact) {
+            box.tag = "compact"
+            box.setPadding(dp(app, 10), dp(app, 4), dp(app, 10), dp(app, 4))
+        }
         view = box
         keepMs = ms
         BlackoutOverlay.panelMode(true, true)
@@ -124,25 +121,26 @@ object MorphPanel {
         }
     }
 
-    // Material icon shapes on a 24 x 24 grid.
+    // Line icons on a 24 x 24 grid.
     private val ICONS = mapOf(
-        "wifi" to "M1 9l2 2c4.97-4.97 13.03-4.97 18 0l2-2C16.93 2.93 7.08 2.93 1 9zm8 8l3 3 3-3c-1.65-1.66-4.34-1.66-6 0zm-4-4l2 2c2.76-2.76 7.24-2.76 10 0l2-2C15.14 9.14 8.87 9.14 5 13z",
-        "bluetooth" to "M17.71 7.71L12 2h-1v7.59L6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 11 14.41V22h1l5.71-5.71-4.3-4.29 4.3-4.29zM13 5.83l1.88 1.88L13 9.59V5.83zm1.88 10.46L13 18.17v-3.76l1.88 1.88z",
-        "airplane" to "M21 16v-2l-8-5V3.5c0-.83-.67-1.5-1.5-1.5S10 2.67 10 3.5V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5z",
-        "hotspot" to "M12 11c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm6 2c0-3.31-2.69-6-6-6s-6 2.69-6 6c0 2.22 1.21 4.15 3 5.19l1-1.74c-1.19-.7-2-1.97-2-3.45 0-2.21 1.79-4 4-4s4 1.79 4 4c0 1.48-.81 2.75-2 3.45l1 1.74c1.79-1.04 3-2.97 3-5.19zM12 3C6.48 3 2 7.48 2 13c0 3.7 2.01 6.92 4.99 8.65l1-1.73C5.61 18.53 4 15.96 4 13c0-4.42 3.58-8 8-8s8 3.58 8 8c0 2.96-1.61 5.53-4 6.92l1 1.73c2.99-1.73 5-4.95 5-8.65 0-5.52-4.48-10-10-10z",
-        "flashlight" to "M6 2h12v3H6zM6 7v1l2 3v11h8V11l2-3V7H6zm6 8.5c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5z",
-        "dnd" to "M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm5 11H7v-2h10v2z",
-        "rotation" to "M12 6v3l4-4-4-4v3c-4.42 0-8 3.58-8 8 0 1.57.46 3.03 1.24 4.26L6.7 14.8c-.45-.83-.7-1.79-.7-2.8 0-3.31 2.69-6 6-6zm6.76 1.74L17.3 9.2c.44.84.7 1.79.7 2.8 0 3.31-2.69 6-6 6v-3l-4 4 4 4v-3c4.42 0 8-3.58 8-8 0-1.57-.46-3.03-1.24-4.26z",
-        "brightness" to "M20 8.69V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12 20 8.69zM12 18c-3.31 0-6-2.69-6-6s2.69-6 6-6 6 2.69 6 6-2.69 6-6 6zm0-10c-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4-1.79-4-4-4z",
-        "volume" to "M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02z",
-        "media" to "M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z",
-        "other" to "M3 17v2h6v-2H3zM3 5v2h10V5H3zm10 16v-2h8v-2h-8v-2h-2v6h2zM7 9v2H3v2h4v2h2V9H7zm14 4v-2H11v2h10zm-6-4h2V7h4V5h-4V3h-2v6z",
+        "wifi" to "M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0M2 9a15 15 0 0 1 20 0M12 20h.01",
+        "bluetooth" to "M7 7l10 10l-5 5V2l5 5L7 17",
+        "airplane" to "M17.8 19.2L16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8L4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1l3 2l2 3l1-1v-3l3-2l3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z",
+        "hotspot" to "M12 12h.01M8.5 15.5a5 5 0 0 1 0-7M15.5 8.5a5 5 0 0 1 0 7M5.6 18.4a9 9 0 0 1 0-12.8M18.4 5.6a9 9 0 0 1 0 12.8",
+        "flashlight" to "M7 3h10v4l-2.5 4v9a1 1 0 0 1-1 1h-3a1 1 0 0 1-1-1v-9L7 7zM7 7h10M12 13v2",
+        "dnd" to "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M8 12h8",
+        "rotation" to "M3 12a9 9 0 0 1 15.5-6.2L21 8M21 3v5h-5M21 12a9 9 0 0 1-15.5 6.2L3 16M3 21v-5h5",
+        "brightness" to "M12 8a4 4 0 1 0 0 8a4 4 0 1 0 0-8M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4",
+        "volume" to "M11 5L6 9H3v6h3l5 4zM15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14",
+        "media" to "M9 18V5l12-2v13M6 15a3 3 0 1 0 0 6a3 3 0 1 0 0-6M18 13a3 3 0 1 0 0 6a3 3 0 1 0 0-6",
+        "other" to "M4 6h10M18 6h2M16 4v4M4 12h2M10 12h10M8 10v4M4 18h12M20 18h0M18 16v4",
     )
 
     private fun iconView(c: Context, key: String): View {
         val name = if (key == "torch") "flashlight" else key
-        return SvgIconView(c, ICONS[name] ?: ICONS.getValue("other"), filled = true).apply {
-            setPadding(dp(c, 11), dp(c, 11), dp(c, 11), dp(c, 11))
+        return SvgIconView(c, ICONS[name] ?: ICONS.getValue("other"), filled = false).apply {
+            setPadding(dp(c, 4), dp(c, 4), dp(c, 4), dp(c, 4))
+            tint = ink(c)
         }
     }
 
@@ -155,28 +153,27 @@ object MorphPanel {
             .let { if (androidx.core.graphics.ColorUtils.calculateLuminance(it) < 0.08) Color.parseColor("#3B82F6") else it }
         val grey = Color.parseColor("#59808691")
         val icon = iconView(app, key)
-        val sub = label(app, "").apply { textSize = 12f; alpha = 0.65f }
+        val sub = label(app, "").apply { textSize = 11f; alpha = 0.65f }
         val track = FrameLayout(app)
-        val thumb = View(app).apply { background = round(Color.WHITE, dp(app, 13).toFloat()); elevation = dp(app, 2).toFloat() }
-        track.addView(thumb, FrameLayout.LayoutParams(dp(app, 26), dp(app, 26)).apply { leftMargin = dp(app, 3); topMargin = dp(app, 3) })
+        val thumb = View(app).apply { background = round(Color.WHITE, dp(app, 9).toFloat()); elevation = dp(app, 2).toFloat() }
+        track.addView(thumb, FrameLayout.LayoutParams(dp(app, 18), dp(app, 18)).apply { leftMargin = dp(app, 3); topMargin = dp(app, 3) })
         fun paint() {
             sub.text = if (on) "On" else "Off"; sub.setTextColor(if (on) accent else ink(app)); sub.alpha = if (on) 1f else 0.55f
-            icon.background = round(if (on) accent else grey, dp(app, 22).toFloat())
-            track.background = round(if (on) accent else grey, dp(app, 16).toFloat())
-            thumb.translationX = if (on) dp(app, 22).toFloat() else 0f
+            track.background = round(if (on) accent else grey, dp(app, 12).toFloat())
+            thumb.translationX = if (on) dp(app, 16).toFloat() else 0f
         }
         paint()
         val names = LinearLayout(app).apply {
             orientation = LinearLayout.VERTICAL
-            addView(label(app, title.replaceFirstChar { it.uppercase() }).apply { textSize = 16f; setTypeface(typeface, android.graphics.Typeface.BOLD) })
+            addView(label(app, title.replaceFirstChar { it.uppercase() }).apply { textSize = 13f; setTypeface(typeface, android.graphics.Typeface.BOLD) })
             addView(sub)
         }
         return LinearLayout(app).apply {
             gravity = android.view.Gravity.CENTER_VERTICAL
-            setPadding(dp(app, 4), dp(app, 8), dp(app, 4), dp(app, 4))
-            addView(icon, LinearLayout.LayoutParams(dp(app, 44), dp(app, 44)))
+            setPadding(dp(app, 2), dp(app, 2), dp(app, 2), dp(app, 2))
+            addView(icon, LinearLayout.LayoutParams(dp(app, 30), dp(app, 30)))
             addView(names, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(app, 12) })
-            addView(track, LinearLayout.LayoutParams(dp(app, 54), dp(app, 32)))
+            addView(track, LinearLayout.LayoutParams(dp(app, 40), dp(app, 24)))
             setOnClickListener {
                 isEnabled = false; on = !on; paint(); stay()
                 app.live.scope.launch {

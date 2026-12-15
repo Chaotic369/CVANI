@@ -384,9 +384,26 @@ object SearchRoute {
     fun resolve(query: String, target: String?, contextPkg: String?, play: Boolean): Route? {
         val q = query.trim()
         if (q.isEmpty()) return null
-        val t = target ?: targetOfPackage(contextPkg) ?: if (play) "youtube" else null
-        return t?.let { forTarget(it, q) }
+        return effectiveTarget(target, contextPkg, play)?.let { forTarget(it, q) }
     }
+
+    private val MEDIA = setOf("youtube", "ytmusic", "spotify")
+
+    /** Where a query goes. "play X" stays in a media app; in Play Store, Chrome or anything else it means a YouTube video. */
+    fun effectiveTarget(target: String?, contextPkg: String?, play: Boolean): String? {
+        val t = target ?: targetOfPackage(contextPkg)
+        return if (play && (t == null || t !in MEDIA)) "youtube" else t
+    }
+
+    /** The app really in front right now. Skips Vani's own overlay window. Null when it cannot be read. */
+    fun frontPackage(): String? = runCatching {
+        val svc = com.vani.app.executor.VaniAccessibilityService.instance ?: return@runCatching null
+        val own = svc.packageName
+        svc.rootInActiveWindow?.packageName?.toString()?.takeIf { it != own }
+            ?: svc.windows.filter { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION }
+                .sortedByDescending { it.layer }
+                .firstNotNullOfOrNull { it.root?.packageName?.toString()?.takeIf { p -> p != own } }
+    }.getOrNull()
 }
 
 /** Which phone controls may run from a half-spoken sentence, and which must go through the normal path (spoken answers, secrets, calls). */

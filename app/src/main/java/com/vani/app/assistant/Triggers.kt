@@ -194,7 +194,7 @@ RIGHT PLACE FIRST: before typing or sending in any chat, the title on the attach
 DONE MEANS VERIFIED: say a task is done only when the last tool result had ok=true and does not say NOT confirmed, and the attached screen (or the control tool's result text) shows the effect. Otherwise say plainly what you could not confirm and try another way; never say done, ho gaya or kar diya on a guess.
 When you finish a task, say so in one short sentence. If the user says stop or goodbye, call end_session."""
         /** Tools whose result is self-contained: no screen is read or sent after them (saves 0.5 - 2 s per command). */
-        private val CONTROL_ONLY = setOf("system_action", "call", "send_sms", "read_sms", "read_notifications", "read_calendar", "add_event", "remind_me", "dnd_for", "call_log", "redial", "call_back", "answer_call", "end_call", "speaker", "set_ask_before_send", "set_auto_pin_pay", "remember_rule", "forget_rule", "list_rules", "contacts", "files", "smart_cleanup", "photos", "file_search", "organizer", "contact_groups", "contact_notes", "clipboard_history", "app_control", "call_stats", "block_number", "delete_texts", "save_password", "set_theme_color", "rename_skill", "save_skill", "task_start", "end_session", "switch_mode", "vani_settings", "device_state", "vani_timer", "vani_todo", "window_manage", "list_skills", "forget_skill", "check_downloads")
+        private val CONTROL_ONLY = setOf("system_action", "call", "send_sms", "read_sms", "read_notifications", "read_calendar", "add_event", "remind_me", "dnd_for", "call_log", "redial", "call_back", "answer_call", "end_call", "speaker", "set_ask_before_send", "set_auto_pin_pay", "remember_rule", "forget_rule", "list_rules", "contacts", "files", "smart_cleanup", "photos", "file_search", "organizer", "contact_groups", "contact_notes", "clipboard_history", "app_control", "call_stats", "block_number", "delete_texts", "save_password", "set_theme_color", "rename_skill", "save_skill", "task_start", "end_session", "switch_mode", "vani_settings", "device_state", "vani_timer", "vani_todo", "window_manage", "list_skills", "forget_skill", "check_downloads", "git_manage")
         /** Tools after which the executor has already waited for the screen to settle, so one read is enough. */
         private val SETTLED = setOf("tap_node", "tap_element", "tap_coordinates", "double_tap", "type_text", "select_text", "clipboard", "press_key", "hold_element", "scroll", "pinch", "drag", "drag_node", "draw", "wait_until", "global_action", "launch_app", "window_manage")
         /** Tools that open a web page or search and need a short extra settle window before reading results. */
@@ -1001,6 +1001,10 @@ When you finish a task, say so in one short sentence. If the user says stop or g
                 "name" to "Saved name of the person", required = listOf("name")),
             decl("forget_app_name", "Deletes a saved app name so it no longer points at one specific app.",
                 "alias" to "The saved app name", required = listOf("alias")),
+            decl("git_manage", "All git and GitHub repository actions. action: clone, init, set_remote, status, add, commit, log, diff, branches, create_branch, switch_branch, delete_branch, merge, fetch, pull, push, force_push, reset_hard, restore, zip_import, zip_export, repos, create_repo, rename_repo, delete_repo, visibility, workflows, run_workflow, job_status. If the result says CONFIRM, ask the user and call again with confirmed=true only after they say yes out loud. If several repos match, ask which.",
+                "action" to "One of the actions above", "repo" to "Repository as spoken; empty = current one", "branch" to "Branch name", "message" to "Commit message",
+                "path" to "File path, or zip file name for zip_import", "name" to "New repo name or workflow name", "visibility" to "public or private",
+                "confirmed" to "true only after the user said yes out loud", required = listOf("action")),
             decl("set_country_code", "Sets the country code added to bare 10 digit numbers for WhatsApp and Telegram, for example 91 or 1.",
                 "code" to "Country code digits, with or without +", required = listOf("code")),
         )
@@ -1608,7 +1612,11 @@ When you finish a task, say so in one short sentence. If the user says stop or g
                     if (nq.isNotEmpty() && (lastNavKey == "web:$nq" || lastNavKey == "img:$nq") && System.currentTimeMillis() - lastNavAt < 25_000L && isBrowserPkg(drv.currentPackage())) {
                         "VERIFIED: the search for \"$q\" is already open in the browser. Do NOT search again; inspect the attached screen/screenshot and tap the result or image."
                     } else {
-                        val r = act(Step(StepType.WEB_SEARCH, value = q, retries = 0))
+                        // Search inside the app that is open (Play Store, YouTube, Maps...), the browser only when it has no search of its own.
+                        val front = drv.currentPackage()
+                        val inApp = SearchRoute.resolve(q, null, front, false)
+                        val r = if (inApp != null) act(Step(StepType.OPEN_URL, value = inApp.url, retries = 0, appPkg = inApp.pkg ?: front))
+                        else act(Step(StepType.WEB_SEARCH, value = q, retries = 0))
                         if (!r.contains("NOT confirmed")) { lastNavKey = "web:$nq"; lastNavAt = System.currentTimeMillis() }
                         if (r.contains("NOT confirmed")) r else "$r. Read ONLY the results visible on the attached screen; never guess."
                     }
@@ -1906,6 +1914,13 @@ When you finish a task, say so in one short sentence. If the user says stop or g
                     desc = "Contacts " + s("op")
                     ContactOps.run(app, s("op")) { k -> s(k) }
                 }
+                "git_manage" -> {
+                    desc = "Git " + s("action")
+                    val r = withContext(Dispatchers.IO) { GitVoiceTools.run(app) { k -> s(k) } }
+                    val text = if (r.details.isBlank()) r.say else r.say + "\n" + r.details
+                    if (!r.ok) throw StepFailure(text)
+                    text
+                }
                 "files" -> {
                     desc = "Files " + s("op")
                     withContext(Dispatchers.IO) { FileTools.run(app, s("op")) { k -> s(k) } }
@@ -2121,7 +2136,6 @@ When you finish a task, say so in one short sentence. If the user says stop or g
     /** Runs one tool for the local engine with the same logging, overlay updates and locking as a Gemini Live tool call. */
     internal suspend fun runLocalTool(name: String, args: JsonObject): Pair<Boolean, String> = toolLock.withLock {
         app.overlay.updateLive("▶ $name"); app.overlay.setLiveMode(OverlayManager.ORB_WORKING)
-        if (com.vani.app.executor.MorphPanel.browse(app, name, args)) return@withLock true to "VERIFIED: results are open in the mini browser on the overlay."
         com.vani.app.executor.MorphPanel.start(app, name, args)
         val r = withContext(Dispatchers.Default) { exec(name, args) }
         com.vani.app.executor.MorphPanel.done(app, name, args, r.ok, r.note)
@@ -2261,7 +2275,7 @@ When you finish a task, say so in one short sentence. If the user says stop or g
             flushSpeech()
         }
         lastKind = kind; buf.append(t)
-        val song = kind == "you" && !localMode && (browserFromLive(buf.toString()) || songFromLive(buf.toString()))
+        val song = kind == "you" && !localMode && songFromLive(buf.toString())
         if (kind == "you") { speechSeq++; if (InstantSteps.isStop(buf.toString())) stopSeq++ }
         if (kind == "you" && VaniGate.strip(buf.toString()) != null) askedAt = System.currentTimeMillis()
         if (!song && kind == "you" && instantStream) feedInstant(t)
@@ -2289,25 +2303,8 @@ When you finish a task, say so in one short sentence. If the user says stop or g
         // LocalLive handles its own fast-path dispatch; avoid racing tryInstant() here.
     }
 
-    private var browserJob: kotlinx.coroutines.Job? = null
 
     /** Same pause rule as songs: act once the transcript stops growing. */
-    private fun browserFromLive(heard: String): Boolean {
-        browserJob?.cancel()
-        if (gating() && !addressed(heard)) return false
-        val said = (VaniGate.strip(heard) ?: heard).trim()
-        if (!com.vani.app.executor.MiniBrowser.handles(said)) return false
-        browserJob = scope.launch {
-            delay(700)
-            if (active.value && com.vani.app.executor.MiniBrowser.voice(app, said)) {
-                armSuppress(); clearPlayback(); muteTurn = true
-                songUntil = System.currentTimeMillis() + SUPPRESS_MS
-                ack()
-            }
-        }
-        return true
-    }
-
     private var songJob: kotlinx.coroutines.Job? = null
     @Volatile private var songUntil = 0L
 

@@ -49,6 +49,9 @@ object SongPlay {
         return q.takeIf { it.isNotEmpty() && !SKIP.containsMatchIn(it) }
     }
 
+    /** The spoken words with the verb and filler removed: "kesariya arijit bajao" -> "kesariya arijit". */
+    fun clean(q: String) = Roman.of(q).lowercase().replace(FILLER, " ").replace(Regex("[,\\s]+"), " ").trim()
+
     /** Opens the TLS connection early, so the real search skips the handshake. */
     fun warm() {
         scope.launch {
@@ -66,12 +69,23 @@ object SongPlay {
 
     /** Call with the final speech result. */
     suspend fun play(ctx: Context, q: String): Boolean {
-        val id = cached(ctx, q) ?: lookup(ctx, q).await()
+        // Cache, then the quick lookup, then one slower retry (second source) so a slow network still finds the video.
+        val id = cached(ctx, q) ?: lookup(ctx, q).await() ?: retry(ctx, q)
+        val brave = (askedPlayer ?: player(ctx)) == "brave"
+        val apps = if (brave) listOf(BRAVE) else listOf("app.morphe.android.youtube", "com.google.android.youtube")
+        val pkg = apps.firstOrNull { ctx.packageManager.getLaunchIntentForPackage(it) != null }
+        if (id == null && pkg != null && !brave) {
+            // Still no id: ask the YouTube app itself to play the top match, which does not show a results page.
+            val asked = withContext(Dispatchers.Main) {
+                runCatching {
+                    ctx.startActivity(Intent(android.provider.MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).setPackage(pkg)
+                        .putExtra(android.app.SearchManager.QUERY, q).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }.isSuccess
+            }
+            if (asked) return true
+        }
         val url = if (id != null) "https://www.youtube.com/watch?v=$id"
         else "https://www.youtube.com/results?search_query=" + android.net.Uri.encode(q)
-        val apps = if ((askedPlayer ?: player(ctx)) == "brave") listOf(BRAVE)
-        else listOf("app.morphe.android.youtube", "com.google.android.youtube")
-        val pkg = apps.firstOrNull { ctx.packageManager.getLaunchIntentForPackage(it) != null }
         return withContext(Dispatchers.Main) {
             // Start the chosen app directly, so a saved link rule cannot override the choice.
             pkg != null && runCatching {
@@ -92,16 +106,32 @@ object SongPlay {
         }.also { pending = it }
     }
 
-    private fun search(q: String): String? {
-        val client = JSONObject().put("clientName", "WEB").put("clientVersion", "2.20261201.00.00")
+    private val slow = http.newBuilder().callTimeout(5, TimeUnit.SECONDS).build()
+
+    private fun search(q: String, client: OkHttpClient = http): String? {
+        val who = JSONObject().put("clientName", "WEB").put("clientVersion", "2.20261201.00.00")
             .put("hl", "en").put("gl", "IN")
-        val body = JSONObject().put("context", JSONObject().put("client", client))
+        val body = JSONObject().put("context", JSONObject().put("client", who))
             .put("query", q).put("params", "EgIQAQ==") // videos only
         val req = Request.Builder().url("https://www.youtube.com/youtubei/v1/search?prettyPrint=false")
             .post(body.toString().toRequestBody("application/json".toMediaType())).build()
-        return http.newCall(req).execute().use { r ->
+        return client.newCall(req).execute().use { r ->
             if (!r.isSuccessful) null else best(q, JSONObject(r.body?.string().orEmpty()))
         }
+    }
+
+    /** Second source: the first video in YouTube's own results page, read from its HTML. */
+    private fun searchHtml(q: String): String? {
+        val req = Request.Builder().url("https://www.youtube.com/results?sp=EgIQAQ%3D%3D&search_query=" + android.net.Uri.encode(q))
+            .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124.0 Mobile Safari/537.36")
+            .header("Accept-Language", "en-IN,en;q=0.8").build()
+        val html = slow.newCall(req).execute().use { if (it.isSuccessful) it.body?.string() else null } ?: return null
+        return Regex("\"videoRenderer\":\\{\"videoId\":\"([\\w-]{11})\"").find(html)?.groupValues?.get(1)
+    }
+
+    private suspend fun retry(ctx: Context, q: String): String? = withContext(Dispatchers.IO) {
+        (runCatching { search(q, slow) }.getOrNull() ?: runCatching { searchHtml(q) }.getOrNull())
+            ?.also { prefs(ctx).edit().putString(q, it).apply() }
     }
 
     /** Among the first 8 videos, the one whose title and channel carry most of the spoken words. Ties keep YouTube's order. */
@@ -115,11 +145,12 @@ object SongPlay {
             } else if (n is JSONArray) for (i in 0 until n.length()) walk(n.opt(i))
         }
         walk(root.opt("contents"))
-        fun text(v: JSONObject, k: String) = v.optJSONObject(k)?.optJSONArray("runs")?.optJSONObject(0)?.optString("text").orEmpty()
+        // Titles in Hindi script are matched too: both sides go through the same Roman spelling.
+        fun text(v: JSONObject, k: String) = Roman.of(v.optJSONObject(k)?.optJSONArray("runs")?.optJSONObject(0)?.optString("text").orEmpty())
         val words = q.split(" ").filter { it.length > 1 }
         return found.maxByOrNull { v ->
             val title = text(v, "title").lowercase()
-            val all = title + " " + text(v, "ownerText").lowercase()
+            val all = (title + " " + text(v, "ownerText").lowercase()).replace(Regex("[^\\p{L}\\p{N}]+"), " ")
             words.count { it in all } * 10 - JUNK.count { it in title && it !in q } * 6
         }?.optString("videoId")?.ifBlank { null }
     }
