@@ -1288,7 +1288,7 @@ class StepExecutor(
             PinchMeasure.Verdict.REACHED -> "Zoomed $dir ${PinchMeasure.fmt(total!!)}$asked, measured on ${how!!.describe}$note"
             PinchMeasure.Verdict.SHORT, PinchMeasure.Verdict.OVERSHOT ->
                 "Zoomed $dir ${PinchMeasure.fmt(total!!)}$asked, not what was wanted$note (the app may have reached its zoom limit)$unsure"
-            PinchMeasure.Verdict.NO_EFFECT -> bad("The pinch $dir had no effect: the content stayed at ${PinchMeasure.fmt(total!!)} after $tries ${if (tries == 1) "try" else "tries"} (the page may already be at its zoom limit)")
+            PinchMeasure.Verdict.NO_EFFECT -> bad("The pinch $dir had no effect: the content stayed at ${PinchMeasure.fmt(total!!)} after $tries ${if (tries == 1) "try" else "tries"} (the page is at its zoom limit: mobile pages usually cannot zoom out below 100%. Do NOT pinch again; scroll, or find the button by its text on the screen)")
             PinchMeasure.Verdict.WRONG_WAY -> bad("The pinch $dir moved the wrong way: the content changed ${PinchMeasure.fmt(total!!)}$note")
             PinchMeasure.Verdict.UNMEASURED -> when {
                 changed -> "Pinched $dir; the screen changed but the zoom amount could not be measured (no steady labelled element or text)$unsure"

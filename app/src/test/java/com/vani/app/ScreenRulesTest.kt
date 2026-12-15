@@ -33,3 +33,24 @@ class ScreenRulesTest {
         ScreenRules.reset()
     }
 }
+
+class ScreenRulesWholeWordTest {
+    @Test fun aShortRuleTextDoesNotFireInsideOtherWords() {
+        assertFalse(ScreenRules.containsPhrase("Book a table", "ok"))
+        assertFalse(ScreenRules.containsPhrase("Cookies", "ok"))
+        assertTrue(ScreenRules.containsPhrase("Tap OK to continue", "ok"))
+        assertTrue(ScreenRules.containsPhrase("OK", "ok"))
+        assertTrue(ScreenRules.containsPhrase("Rate this app now?", "rate this app"))
+    }
+
+    @Test fun matchUsesWholeWordsAndStillPicksTheNewestRule() {
+        val rules = listOf("ON ok => TAP Later")
+        assertNull(ScreenRules.match(rules, listOf("Book now", "Token")))
+        assertEquals("Later", ScreenRules.match(rules, listOf("Press OK")).let { it!!.arg })
+    }
+
+    @Test fun phrasesThatEndInSymbolsStillMatch() {
+        assertTrue(ScreenRules.containsPhrase("Enable Wi-Fi?", "wi-fi"))
+        assertTrue(ScreenRules.containsPhrase("Get 50% off!", "50% off"))
+    }
+}

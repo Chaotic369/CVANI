@@ -166,7 +166,7 @@ class InstantGrammar(private val lexicon: () -> Lexicon) : Grammar<InstantStep> 
         private val PREP = setOf("on", "in", "at", "using")
         private val NOT_QUERY_START = setOf("next", "previous", "pause", "resume", "stop", "skip", "it", "this", "that", "again", "music", "song", "video", "audio", "something")
         private val TARGETS = mapOf(
-            "youtube" to "youtube", "yt" to "youtube", "youtubemusic" to "ytmusic", "ytmusic" to "ytmusic", "spotify" to "spotify",
+            "youtube" to "youtube", "yt" to "youtube", "youtubemusic" to "ytmusic", "ytmusic" to "ytmusic", "spotify" to "spotify", "brave" to "brave", "bravebrowser" to "brave", "bravesearch" to "brave",
             "maps" to "maps", "googlemaps" to "maps", "map" to "maps", "amazon" to "amazon", "flipkart" to "flipkart",
             "playstore" to "playstore", "wikipedia" to "wiki", "google" to "web", "chrome" to "web", "web" to "web",
         )
@@ -354,6 +354,7 @@ object SearchRoute {
         "youtube" -> Route("https://www.youtube.com/results?search_query=" + enc(q), "com.google.android.youtube")
         "ytmusic" -> Route("https://music.youtube.com/search?q=" + enc(q), "com.google.android.apps.youtube.music")
         "spotify" -> Route("https://open.spotify.com/search/" + enc(q), "com.spotify.music")
+        "brave" -> Route("https://search.brave.com/search?q=" + enc(q), "com.brave.browser")
         "maps" -> Route("https://www.google.com/maps/search/?api=1&query=" + enc(q), "com.google.android.apps.maps")
         "amazon" -> Route("https://www.amazon.in/s?k=" + enc(q), null)
         "flipkart" -> Route("https://www.flipkart.com/search?q=" + enc(q), "com.flipkart.android")
@@ -367,6 +368,7 @@ object SearchRoute {
         "com.google.android.youtube" to "youtube",
         "com.google.android.apps.youtube.music" to "ytmusic",
         "com.spotify.music" to "spotify",
+        "com.brave.browser" to "brave",
         "com.google.android.apps.maps" to "maps",
         "com.amazon.mShop.android.shopping" to "amazon",
         "in.amazon.mShop.android.shopping" to "amazon",
@@ -381,18 +383,24 @@ object SearchRoute {
      * [target]: a place the user named, else the app that is open ([contextPkg]), else YouTube for "play X" and the web for "search X".
      * Null = no direct page: the caller falls back to the normal web search tool.
      */
-    fun resolve(query: String, target: String?, contextPkg: String?, play: Boolean): Route? {
+    fun resolve(query: String, target: String?, contextPkg: String?, play: Boolean, playDefault: String = "youtube"): Route? {
         val q = query.trim()
         if (q.isEmpty()) return null
-        return effectiveTarget(target, contextPkg, play)?.let { forTarget(it, q) }
+        return effectiveTarget(target, contextPkg, play, playDefault)?.let { forTarget(it, q) }
     }
 
     private val MEDIA = setOf("youtube", "ytmusic", "spotify")
 
+    /** Home screen, lock screen, notification shade, launchers: there "search" means a web search in the browser. Null (unknown) counts as home. */
+    fun isHomeOrLock(pkg: String?): Boolean {
+        val p = pkg?.lowercase() ?: return true
+        return p == "com.android.systemui" || p.contains("launcher") || p.endsWith(".home") || p.contains("lockscreen") || p.contains("keyguard") || p == "com.miui.home" || p == "com.android.settings.intelligence" || p == "com.google.android.googlequicksearchbox"
+    }
+
     /** Where a query goes. "play X" stays in a media app; in Play Store, Chrome or anything else it means a YouTube video. */
-    fun effectiveTarget(target: String?, contextPkg: String?, play: Boolean): String? {
+    fun effectiveTarget(target: String?, contextPkg: String?, play: Boolean, playDefault: String = "youtube"): String? {
         val t = target ?: targetOfPackage(contextPkg)
-        return if (play && (t == null || t !in MEDIA)) "youtube" else t
+        return if (play && (t == null || t !in MEDIA)) playDefault else t
     }
 
     /** The app really in front right now. Skips Vani's own overlay window. Null when it cannot be read. */

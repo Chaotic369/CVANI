@@ -323,7 +323,7 @@
         },
         "amount": {
           "type": "NUMBER",
-          "description": "Finger span as a fraction of the screen, 0.15 to 0.9 (default 0.45)"
+          "description": "Finger span as a fraction of the screen, 0.15 to 0.9 (default 0.7)"
         },
         "scale": {
           "type": "NUMBER",

@@ -84,6 +84,8 @@ object SkillCompiler {
             if (s.type == StepType.SET_TEXT && last?.type == StepType.SET_TEXT && last.target == s.target && !s.mode.equals("append", true)) { out[out.lastIndex] = s; continue }
             out += s
         }
+        val tidy = SkillTidy.tidy(out)
+        out.clear(); out.addAll(tidy)
         if (out.firstOrNull()?.type != StepType.LAUNCH && !startPkg.isNullOrBlank() && !launcherLike.containsMatchIn(startPkg))
             out.add(0, Step(StepType.LAUNCH, value = startPkg, timeoutMs = 8000, retries = 0))
         return out
@@ -163,8 +165,11 @@ class SkillEngine(private val app: VaniApp) {
         trace.clear()
         val vs = InputTemplate.variablesIn(steps)
         val info = "${steps.size} steps" + (if (vs.isNotEmpty()) "; inputs: ${vs.joinToString()}" else "")
-        return if (draft) "Saved right away as \"$clean\" ($info), not tested yet. Now ask the user out loud what to call this action, then call rename_skill with the name they say."
-        else (if (existing != null) "Updated" else "Saved") + " skill \"$clean\" ($info). It is not tested yet."
+        val lint = SkillLint.check(steps)
+        // A weak teaching is said out loud now, while the user still remembers the task, not after it fails on a busy morning.
+        val warn = lint.text().let { if (it.isEmpty()) "" else if (lint.fragile) " $it Tell the user plainly, and offer to teach it again more carefully (tap named buttons, let each step finish before the next)." else " $it" }
+        return if (draft) "Saved right away as \"$clean\" ($info), not tested yet. Now ask the user out loud what to call this action, then call rename_skill with the name they say.$warn"
+        else (if (existing != null) "Updated" else "Saved") + " skill \"$clean\" ($info). It is not tested yet.$warn"
     }
 
     /**
@@ -181,6 +186,22 @@ class SkillEngine(private val app: VaniApp) {
         val r = save(sentence.trim(), listOf(sentence.trim()), emptyMap(), trace)
         if (!(r.startsWith("Saved") || r.startsWith("Updated"))) return null
         return "Learned \"${sentence.trim().take(60)}\" (not tested yet): next time it runs with no model call."
+    }
+
+    /**
+     * After a skill ran correctly for [said], remembers those words as another way to ask for it. Only skills in good standing
+     * learn, so a skill that is flagged or disabled does not spread. Returns the phrase that was added, or null.
+     */
+    suspend fun learnPhrase(a: ActionDef, said: String, inputs: Map<String, String>): String? {
+        if (a.id == 0L) return null
+        val m = SkillStore.get(app, a.id)
+        if (m != null && (m.grade == SkillGrade.FLAGGED || m.grade == SkillGrade.DISABLED)) return null
+        val (_, actions, _) = app.repo.snapshot()
+        val cur = actions.firstOrNull { it.id == a.id } ?: return null
+        val p = PhraseLearn.candidate(said, cur.name, cur.phrases, inputs) ?: return null
+        app.repo.saveAction(cur.copy(phrases = cur.phrases + p))
+        app.live.refreshCatalog()
+        return p
     }
 
     /** Gives a saved action (empty name = the one saved last) the name the user just said. */
@@ -251,6 +272,16 @@ class SkillEngine(private val app: VaniApp) {
      * sentence says honestly whether the skill passed, failed or could not be tested.
      */
     suspend fun testSaved(saved: String, inputs: Map<String, String>, driver: ScreenDriver, onStep: (String) -> Unit): String {
+        val result = testSavedCore(saved, inputs, driver, onStep)
+        if (!(saved.startsWith("Saved") || saved.startsWith("Updated"))) return result
+        // The teaching check is part of the answer the model reads out, whatever the test replay said.
+        val (_, actions, _) = app.repo.snapshot()
+        val lint = actions.firstOrNull { it.id == lastSavedId }?.let { SkillLint.check(it.steps) } ?: return result
+        val line = lint.text()
+        return if (line.isEmpty()) result else if (lint.fragile) "$result $line Tell the user plainly, and offer to teach it again more carefully (tap named buttons, let each step finish before the next)." else "$result $line"
+    }
+
+    private suspend fun testSavedCore(saved: String, inputs: Map<String, String>, driver: ScreenDriver, onStep: (String) -> Unit): String {
         if (!(saved.startsWith("Saved") || saved.startsWith("Updated"))) return saved
         val (_, actions, _) = app.repo.snapshot()
         val a = actions.firstOrNull { it.id == lastSavedId } ?: return saved

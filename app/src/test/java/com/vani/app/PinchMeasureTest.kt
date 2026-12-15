@@ -228,7 +228,7 @@ class PinchMeasureTest {
     @Test fun withoutAScaleTheOldDefaultGestureIsUsedAndTheZoomIsReported() = runTest {
         val p = ZoomPage(); val msg = StepExecutor(p).runStep(pinch("in"))
         assertEquals(1, p.gestures.size); assertTrue(p.scale >= 1.15); assertTrue(msg, msg.startsWith("Zoomed in x"))
-        val g = p.gestures[0]; assertEquals("span 45% of the shorter side", 225.0, g[3].toDouble(), 2.0)
+        val g = p.gestures[0]; assertEquals("span 70% of the shorter side", 350.0, g[3].toDouble(), 2.0)
     }
 
     @Test fun aPinchNearTheEdgeKeepsBothFingersOnScreen() = runTest {

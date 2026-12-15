@@ -91,9 +91,11 @@ class InstantDriver(private val app: VaniApp, private val live: LiveSession) {
         is InstantStep.Act -> tool("run_skill", buildJsonObject { put("name", s.action.name) })
         is InstantStep.Search -> {
             val front = contextPkg()
-            val route = SearchRoute.resolve(s.query, s.target, front, s.play)
-            // "play X" opens the video itself, not a page of results.
-            if (s.play && SearchRoute.effectiveTarget(s.target, front, true) == "youtube" && !live.isOffScreen() &&
+            // "play X" plays in Spotify (when installed) unless the user named another app or is already inside YouTube / YT Music.
+            val pd = if (runCatching { app.packageManager.getLaunchIntentForPackage("com.spotify.music") != null }.getOrDefault(false)) "spotify" else "youtube"
+            val route = SearchRoute.resolve(s.query, s.target, front, s.play, pd)
+            // "play X" on YouTube opens the video itself, not a page of results.
+            if (s.play && SearchRoute.effectiveTarget(s.target, front, true, pd) == "youtube" && !live.isOffScreen() &&
                 SongPlay.play(app, SongPlay.clean(s.query).ifBlank { s.query })) {
                 lastPkg = "com.google.android.youtube"; lastPkgAt = System.currentTimeMillis()
                 true

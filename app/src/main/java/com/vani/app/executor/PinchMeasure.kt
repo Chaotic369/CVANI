@@ -61,7 +61,7 @@ object PinchMeasure {
             fun of(zoomIn: Boolean, scale: Float?, amount: Float?): Spec {
                 val s = scale?.toDouble()?.takeIf { it.isFinite() && it > 0.0 }
                 val mag = s?.let { (if (it < 1.0) 1.0 / it else it).coerceIn(MIN_FINGER_RATIO, MAX_FINGER_RATIO) }
-                val span = (amount ?: 0.45f).toDouble().coerceIn(0.15, 0.9)
+                val span = (amount ?: 0.7f).toDouble().coerceIn(0.15, 0.9)   // a real pinch spans most of the screen
                 return Spec(zoomIn, mag?.let { if (zoomIn) it else 1.0 / it }, span)
             }
         }

@@ -98,7 +98,7 @@ data class Prefs(
     /** Browser for web searches: "chrome" (Google in Chrome, falls back to the default browser) or "default". */
     val searchBrowser: String = "chrome",
     /** Vani stays on but only acts when the sentence starts with "Vani". */
-    val vaniFirst: Boolean = false,
+    val vaniFirst: Boolean = true,
     /** Local live: Gemini transcribes each command (Hindi / Hinglish safe) and the Gemini brain still does the work. */
     val smartTranscribe: Boolean = true,
     /** Turbo steps: cut the short pauses between action steps and skip waiting for the screen to settle. Faster, but taps can land before a screen is ready. */
@@ -151,7 +151,7 @@ class SettingsRepo(private val ctx: Context) {
             p[K.gKey] != null, p[K.pKey] != null, p[K.wakeModel] ?: "", p[K.ext] ?: false, p[K.liveModel] ?: DEFAULT_LIVE_MODEL,
             p[K.wakeEngine] ?: "porcupine", p[K.owwThr] ?: 0.5f,
             p[K.oOpacity] ?: 96, p[K.oBg] ?: "#FFFFFF", p[K.oText] ?: 14.5f, p[K.oRadius] ?: 20, p[K.oOrb] ?: 60, p[K.oOutline] ?: false, p[K.voiceOut] ?: "speaker", p[K.autoSave] ?: true, p[K.accent] ?: "#18181B", p[K.oWidth] ?: 180,
-            (p[K.liveEngine]?.let { if (it == "system") "local" else it } ?: "cloud"), p[K.localSpeak] ?: true, p[K.localOffline] ?: false, p[K.localTranscribe] ?: false, p[K.askSend] ?: false, p[K.autoRead] ?: true, p[K.searchBrowser] ?: "chrome", p[K.vaniFirst] ?: false, p[K.smartTranscribe] ?: true, p[K.turbo] ?: true,
+            (p[K.liveEngine]?.let { if (it == "system") "local" else it } ?: "cloud"), p[K.localSpeak] ?: true, p[K.localOffline] ?: false, p[K.localTranscribe] ?: false, p[K.askSend] ?: false, p[K.autoRead] ?: true, p[K.searchBrowser] ?: "chrome", p[K.vaniFirst] ?: true, p[K.smartTranscribe] ?: true, p[K.turbo] ?: true,
             ap, p[K.vaultPw] != null, rules, p[K.widgets] ?: "{}", p[K.instantModel] ?: "live", p[K.liveVoice] ?: "Puck")
     }
     suspend fun edit(f: (MutablePreferences) -> Unit) { ctx.store.edit { f(it) } }
@@ -207,7 +207,7 @@ class SettingsRepo(private val ctx: Context) {
         if (clean.isEmpty()) return userRulesNow()
         var out: List<String> = emptyList()
         edit { p ->
-            val cur = decodeRules(p[K.userRules]).filterNot { it.equals(clean, true) || (!clean.startsWith("WHEN ") && !it.startsWith("WHEN ") && !clean.startsWith("ON ") && !it.startsWith("ON ") && !clean.contains("zoom after", true) && !it.contains("zoom after", true) && com.vani.app.assistant.RuleGuard.similar(it, clean)) }
+            val cur = decodeRules(p[K.userRules]).filterNot { it.equals(clean, true) || (!clean.startsWith("WHEN ") && !it.startsWith("WHEN ") && !clean.startsWith("ON ") && !it.startsWith("ON ") && !clean.contains("zoom after", true) && !it.contains("zoom after", true) && (com.vani.app.assistant.RuleGuard.similar(it, clean) || com.vani.app.assistant.RuleGuard.contradicts(it, clean))) }
             // Also store the runnable form, replacing an older one with the same screen text or phrase.
             val run = com.vani.app.assistant.RuleGuard.compile(clean)
             val kept = if (run == null) cur else cur.filterNot { it.substringBefore(" => ").equals(run.substringBefore(" => "), true) }

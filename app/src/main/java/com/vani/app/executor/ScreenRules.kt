@@ -34,12 +34,28 @@ object ScreenRules {
         return Rule(r, cond.trim('"', '\''), verb, arg)
     }
 
+    private fun partOfWord(c: Char) = Character.isLetterOrDigit(c) || Character.getType(c).let { it == Character.NON_SPACING_MARK.toInt() || it == Character.COMBINING_SPACING_MARK.toInt() }
+
+    /** [phrase] is in [text] as whole words, so the rule "ON ok" does not fire on "Book", "Token" or "Cookies". */
+    fun containsPhrase(text: String, phrase: String): Boolean {
+        if (phrase.isEmpty()) return false
+        var from = 0
+        while (true) {
+            val i = text.indexOf(phrase, from, ignoreCase = true)
+            if (i < 0) return false
+            val before = if (i == 0) ' ' else text[i - 1]
+            val after = if (i + phrase.length >= text.length) ' ' else text[i + phrase.length]
+            if ((!partOfWord(before) || !partOfWord(phrase.first())) && (!partOfWord(after) || !partOfWord(phrase.last()))) return true
+            from = i + 1
+        }
+    }
+
     /** The newest rule whose text is on screen. [visible] = every text / description currently shown. */
     fun match(rules: List<String>, visible: Collection<String>): Rule? {
         if (visible.isEmpty()) return null
         for (raw in rules.asReversed()) {
             val rule = parse(raw) ?: continue
-            if (visible.any { it.contains(rule.whenText, ignoreCase = true) }) return rule
+            if (visible.any { containsPhrase(it, rule.whenText) }) return rule
         }
         return null
     }

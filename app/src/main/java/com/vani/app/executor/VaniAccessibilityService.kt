@@ -252,32 +252,40 @@ class RealNode(private val n: AccessibilityNodeInfo, private val ctx: Context? =
 
             override suspend fun tapAt(x: Int, y: Int): Boolean {
                 val (w, h) = realScreenSize()
-                val (fx, fy) = clampPt(x, y, w, h)
-                return gesture(Path().apply { moveTo(fx, fy) }, 45)
+                val seed = HumanTap.freshSeed()
+                val (jx, jy) = HumanTap.landing(x.toFloat(), y.toFloat(), seed)
+                val (fx, fy) = clampPt(jx.toInt(), jy.toInt(), w, h)
+                return gesture(Path().apply { moveTo(fx, fy) }, HumanTap.tapMs(seed))
             }
 
             override suspend fun doubleTapAt(x: Int, y: Int): Boolean {
                 val (w, h) = realScreenSize()
-                val (fx, fy) = clampPt(x, y, w, h)
+                val seed = HumanTap.freshSeed()
+                val (j1x, j1y) = HumanTap.landing(x.toFloat(), y.toFloat(), seed)
+                val (j2x, j2y) = HumanTap.landing(j1x, j1y, seed + 1, 2f)   // the second tap lands within a pixel or two of the first
+                val (fx, fy) = clampPt(j1x.toInt(), j1y.toInt(), w, h)
+                val (gx, gy) = clampPt(j2x.toInt(), j2y.toInt(), w, h)
                 return withPassThrough {
-                    val s1 = GestureDescription.StrokeDescription(Path().apply { moveTo(fx, fy) }, 0, 40)
+                    val s1 = GestureDescription.StrokeDescription(Path().apply { moveTo(fx, fy) }, 0, HumanTap.tapMs(seed).coerceAtMost(70))
                     if (!dispatchStrokesRaw(listOf(s1))) return@withPassThrough false
-                    delay(50)
-                    val s2 = GestureDescription.StrokeDescription(Path().apply { moveTo(fx, fy) }, 0, 40)
+                    delay(HumanTap.doubleGapMs(seed))
+                    val s2 = GestureDescription.StrokeDescription(Path().apply { moveTo(gx, gy) }, 0, HumanTap.tapMs(seed + 1).coerceAtMost(70))
                     dispatchStrokesRaw(listOf(s2))
                 }
             }
 
             override suspend fun longPressAt(x: Int, y: Int): Boolean {
                 val (w, h) = realScreenSize()
-                val (fx, fy) = clampPt(x, y, w, h)
-                return gesture(Path().apply { moveTo(fx, fy) }, 550)
+                val seed = HumanTap.freshSeed()
+                val (jx, jy) = HumanTap.landing(x.toFloat(), y.toFloat(), seed)
+                val (fx, fy) = clampPt(jx.toInt(), jy.toInt(), w, h)
+                return gesture(Path().apply { moveTo(fx, fy) }, HumanTap.longMs(550, seed))
             }
 
             override suspend fun holdAt(x: Int, y: Int, durationMs: Long): Boolean {
                 val (w, h) = realScreenSize()
                 val (fx, fy) = clampPt(x, y, w, h)
-                return gesture(Path().apply { moveTo(fx, fy) }, durationMs.coerceIn(200, 10_000))
+                return gesture(Path().apply { moveTo(fx, fy) }, HumanTap.longMs(durationMs.coerceIn(200, 10_000), HumanTap.freshSeed()).coerceAtMost(10_000))
             }
 
             override suspend fun swipe(direction: String, gentle: Boolean): Boolean {
@@ -329,6 +337,10 @@ class RealNode(private val n: AccessibilityNodeInfo, private val ctx: Context? =
                 val moveDur = moveMs.coerceIn(120, 4000)
                 // Plain drag/swipe with no lift-hold or drop-settle: dispatch as one smooth multi-point stroke.
                 if (holdMs <= 0L && dropHoldMs <= 0L) {
+                    // Human drag: eased speed and a slight arc, longer for a longer travel. Quick flicks (< 200 ms) stay plain flings.
+                    val travel = HumanGesture.polylineLength(pts)
+                    if (moveDur >= 200L && travel >= 120f &&
+                        gestureFrames(HumanGesture.drag(pts, HumanGesture.dragDurationMs(travel.toDouble(), moveDur)))) return true
                     val p = Path().apply { moveTo(pts[0].first, pts[0].second); for (i in 1 until pts.size) lineTo(pts[i].first, pts[i].second) }
                     return gesture(p, moveDur)
                 }
@@ -393,6 +405,9 @@ class RealNode(private val n: AccessibilityNodeInfo, private val ctx: Context? =
             val (w, h) = screenSize()
             val f = PinchMeasure.fit(cx, cy, r0.toDouble(), r1.toDouble(), w, h)
             val (ax0, ay0) = f.startA(); val (ax1, ay1) = f.endA(); val (bx0, by0) = f.startB(); val (bx1, by1) = f.endB()
+            // Human pinch: slow start, fast middle, slow end, a small arc, and longer for a longer travel.
+            val travel = kotlin.math.abs(f.r1 - f.r0).toDouble()
+            if (gestureFrames(HumanGesture.pinch(f.cx, f.cy, f.r0, f.r1, HumanGesture.pinchDurationMs(travel, durationMs)))) return true
             val a = Path().apply { moveTo(ax0, ay0); lineTo(ax1, ay1) }
             val b = Path().apply { moveTo(bx0, by0); lineTo(bx1, by1) }
             return gestureMulti(listOf(a, b), durationMs.coerceIn(150, 2000))
@@ -533,6 +548,26 @@ class RealNode(private val n: AccessibilityNodeInfo, private val ctx: Context? =
             val ov = runCatching { VaniApp.get(this).overlay }.getOrNull()
             if (ov?.setGesturePassThrough(true) == true) delay(35)
             return try { block() } finally { ov?.setGesturePassThrough(false) }
+        }
+
+        /**
+         * Human-like gesture: chained slices (continued strokes), one stroke per finger. False only when the very first slice is
+         * refused (nothing moved, the caller may use the plain gesture); once it has started, the result is true, because a
+         * second attempt on top of a half-done gesture would do more harm than good.
+         */
+        private suspend fun gestureFrames(frames: List<HumanGesture.Frame>): Boolean = withPassThrough {
+            if (Build.VERSION.SDK_INT < 26 || frames.isEmpty()) return@withPassThrough false
+            var prev: List<GestureDescription.StrokeDescription>? = null
+            for ((i, fr) in frames.withIndex()) {
+                val more = i < frames.lastIndex
+                val strokes = fr.fingers.mapIndexed { k, pts ->
+                    val path = Path().apply { moveTo(pts[0].first, pts[0].second); for (j in 1 until pts.size) lineTo(pts[j].first, pts[j].second) }
+                    prev?.get(k)?.continueStroke(path, 0, fr.ms, more) ?: GestureDescription.StrokeDescription(path, 0, fr.ms, more)
+                }
+                if (!dispatchStrokesRaw(strokes)) return@withPassThrough i > 0
+                prev = strokes
+            }
+            true
         }
 
         private suspend fun gestureMulti(paths: List<Path>, durMs: Long): Boolean = withPassThrough {

@@ -11,9 +11,19 @@ object RuleGuard {
 
     private fun plain(s: String) = s.lowercase().replace(Regex("[\\p{P}\\s]+"), " ").trim()
 
+    private const val SEEN_VERB = "(?:appears?|shows? up|shows?|pops? up|comes? up|comes?|opens?|(?:is|are) shown|(?:is|are) displayed|(?:is|are) visible|(?:is|are) on (?:the )?screen)(?: on (?:the )?screen)?"
+    private const val TAP_VERB = "(?:tap|click|press|select|hit|choose|touch)"
+
+    /** [seen] / [button] / [other] are the capture-group numbers of each form. */
+    private class ScreenForm(val rx: Regex, val seen: Int, val button: Int, val other: Int)
+
     private val SCREEN_RULES = listOf(
-        Regex("""^(?:if|when|whenever) (?:the |a |an )?(.+?) (?:appears|shows up|shows|pops up|comes up|comes)(?: on (?:the )?screen)? ?,? ?(?:then )?(?:(?:tap|click|press|select) (?:on )?(?:the )?(.+?)(?: button)?|(go back|close it|dismiss it))[.!]?${"$"}""", RegexOption.IGNORE_CASE),
-        Regex("""^(?:jab|agar) (.+?) (?:aaye|aae|aye|aa jaye|dikhe) (?:to |toh )?(.+?) (?:(?:par|pe) )?(?:dabao|dabana|tap karo|click karo)[.!]?${"$"}""", RegexOption.IGNORE_CASE),
+        // "when X appears, tap Y" / "if X shows up, close it" / "whenever X pops up, skip it"
+        ScreenForm(Regex("^(?:if|when|whenever) (?:the |a |an )?(.+?) $SEEN_VERB ?,? ?(?:then )?(?:$TAP_VERB (?:on )?(?:the )?(.+?)(?: button)?|(go back|(?:close|dismiss|skip)(?: it| this| that| them)?))[.!]?$", RegexOption.IGNORE_CASE), 1, 2, 3),
+        // "always tap Y when X appears"
+        ScreenForm(Regex("^(?:always )?$TAP_VERB (?:on )?(?:the )?(.+?)(?: button)? (?:if|when|whenever) (?:the |a |an )?(.+?) $SEEN_VERB[.!]?$", RegexOption.IGNORE_CASE), 2, 1, 0),
+        // Hinglish: "jab X aaye to Y dabao"
+        ScreenForm(Regex("^(?:jab|agar) (.+?) (?:aaye|aae|aye|aa jaye|aa jae|dikhe|dikhai de|dikhai deta hai|khule|khul jaye) (?:to |toh )?(.+?) (?:(?:par|pe) )?(?:dabao|dabana|daba do|dabado|tap kar do|tap karo|click karo|press karo)[.!]?$", RegexOption.IGNORE_CASE), 1, 2, 0),
     )
     private val SAY_RULES = listOf(
         Regex("""^(?:when|whenever|if) i say (.+?) ?,? (?:then )?(?:open|launch) (.+?)[.!]?${"$"}""", RegexOption.IGNORE_CASE),
@@ -23,12 +33,18 @@ object RuleGuard {
     /** Turns a spoken sentence into the exact form the phone runs by itself (ON ... / WHEN ...), or null when it cannot. */
     fun compile(rule: String): String? {
         val r = rule.trim().replace(Regex("\\s+"), " ")
-        for (rx in SCREEN_RULES) {
-            val g = rx.find(r)?.groupValues ?: continue
-            val seen = g[1].replace(Regex("(?i) (?:pop ?up|dialog|message|screen|alert)$"), "").trim()
-            val button = g[2].trim()
+        for (f in SCREEN_RULES) {
+            val g = f.rx.find(r)?.groupValues ?: continue
+            fun clean(x: String) = x.trim().trim('"', '\'', '\u201C', '\u201D', '\u2018', '\u2019').trim()
+            val seen = clean(g[f.seen].replace(Regex("(?i) (?:pop ?up|dialog|message|screen|alert)$"), ""))
+            val button = clean(g[f.button])
+            val other = if (f.other > 0) g[f.other].trim().lowercase() else ""
             if (seen.length < 3) return null
-            return if (button.isEmpty() || button.equals("back", true)) "ON $seen => BACK" else "ON $seen => TAP $button"
+            return when {
+                other.startsWith("skip") -> "ON $seen => TAP Skip"
+                button.isEmpty() || button.equals("back", true) -> "ON $seen => BACK"
+                else -> "ON $seen => TAP $button"
+            }
         }
         for (rx in SAY_RULES) {
             val g = rx.find(r)?.groupValues ?: continue
@@ -141,6 +157,43 @@ object RuleGuard {
             if ("youtube" in r && "chrome" in r && NEG.containsMatchIn(r)) return NOT_CHROME
         }
         return null
+    }
+
+    /** How a rule is kept: [enforced] = the phone itself follows it; otherwise only the AI is told and it may forget. */
+    class Verdict(val enforced: Boolean, val how: String)
+
+    private val ZOOM_AFTER = Regex("(?i)^(?:check )?zoom after ")
+    private val SPEAK_RULE = Regex("(?i)^(?:do not |don'?t )?(?:speak|talk|reply) after ")
+
+    fun verdict(rule: String): Verdict {
+        val r = rule.trim()
+        return when {
+            r.startsWith("ON ") && " => " in r -> Verdict(true, "the phone does it by itself whenever that text is on the screen")
+            r.startsWith("WHEN ") && " => " in r -> Verdict(true, "the phone runs it by itself as soon as you say that")
+            r.startsWith("NEVER ") && neverOk(r.substring(6)) -> Verdict(true, "the phone blocks any action that contains it")
+            compile(r) != null -> Verdict(true, "the phone does it by itself whenever that text is on the screen")
+            ZOOM_AFTER.containsMatchIn(r) -> Verdict(true, "the phone checks the page zoom after that step")
+            SPEAK_RULE.containsMatchIn(r) || QUIET_RX.containsMatchIn(r.lowercase()) -> Verdict(true, "the phone keeps quiet or speaks as the rule says")
+            youtubeTarget(listOf(r)) != null -> Verdict(true, "the phone opens YouTube in that app")
+            closeKeyboard(listOf(r)) -> Verdict(true, "the phone closes the keyboard when it opens")
+            else -> Verdict(false, "only remembered: the AI is told about it but the phone cannot enforce it. " +
+                "To make the phone enforce it, say it as \"when <text on screen> appears, tap <button>\" or \"never <action word>\".")
+        }
+    }
+
+    private val NEGATIVE = Regex("(?i)\\b(?:never|not|don'?t|dont|stop|no longer|avoid|without)\\b|\\bmat\\b|\u092E\u0924|\u0928\u0939\u0940\u0902")
+    private val POLARITY = setOf("never", "not", "don", "dont", "always", "stop", "longer", "avoid", "without", "must", "only", "mat", "please")
+
+    /**
+     * True when two rules are about the same thing but one forbids it and the other asks for it ("always open X in Chrome" /
+     * "never open X in Chrome"). The newer rule replaces the older one, so two opposite rules never both stay in force.
+     */
+    fun contradicts(a: String, b: String): Boolean {
+        if (NEGATIVE.containsMatchIn(a) == NEGATIVE.containsMatchIn(b)) return false
+        fun w(s: String) = plain(s).split(" ").filter { it.length > 2 && it !in POLARITY }.toSet()
+        val x = w(a); val y = w(b)
+        if (x.isEmpty() || y.isEmpty()) return false
+        return x.intersect(y).size.toDouble() / x.union(y).size >= 0.6
     }
 
     /** The stored rule that shares the most words with [query]; null if nothing is close. */
