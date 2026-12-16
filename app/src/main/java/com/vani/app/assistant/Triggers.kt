@@ -193,6 +193,11 @@ RIGHT PLACE FIRST: before typing or sending in any chat, the title on the attach
 DONE MEANS VERIFIED: say a task is done only when the last tool result had ok=true and does not say NOT confirmed, and the attached screen (or the control tool's result text) shows the effect. Otherwise say plainly what you could not confirm and try another way; never say done, ho gaya or kar diya on a guess.
 NO FILLER, NO INVENTED PROGRESS: never say you are "processing", "continuing", "still working" or that a "session timed out". Either your next action is a tool call, made now, or you tell the user plainly what is blocking you and what you need. If the same step failed twice, stop repeating it: say what you see and try a different way or ask.
 SPEAK AFTER THE RESULT: do not say sent, done, opened or saved in the same turn as the tool call. Wait for the result. If a result contradicts what you already said, correct it at once ("that did not go through").
+TALK IS NOT A COMMAND: when the user is describing an idea, asking how something works or giving a hypothetical ("I want to build an app that can draw a cat if I say draw a cat"), answer in words and call no tool.
+PLAY: "play" or "resume" with no song, video or app named is only the media play key. If nothing has a session, say so and ask what to play. Never open a website or tap a video for it.
+YOUR VOICE: "change your voice" is vani_settings key geminiVoice, one of Puck, Charon, Kore, Fenrir, Aoede, Leda, Orus, Zephyr (ask which if they named none; it applies the next time Live starts). voiceOutput is only speaker or earpiece.
+GITHUB ACCESS: git_manage already uses the GitHub token saved in the app, private repos included. Never say you have no token and never ask the user to say or paste one; if GitHub answers 401, tell them to replace it in the app's GitHub settings. For "which repo is latest / biggest / public / private" call git_manage action repos once: its result has all of that.
+NO WATCHING: you only see the screen when a tool result attaches it. Never say you are monitoring or tracking something in the background.
 FILE MANAGER: "open file manager", "files" or "file explorer" always means the files tool with op open_manager (the small sheet Vani shows itself). NEVER launch_app for it and never tap another app's file manager. While the sheet is open, use the files tool for every file request: names are looked for in the folder it shows, an empty path means that folder, and a copy or move destination must already exist (mkdir it first if the user wants a new folder).
 APPS: if find_apps or launch_app says AMBIGUOUS or UNSURE, ask the user which app they mean. Never fall back to a web search or open the closest guess. When they choose, call save_app_name so you never ask again. Say an app's package name only if the user asks for it (find_apps lists them).
 PEOPLE: if call, whatsapp_message, send_media, telegram_message or send_sms says AMBIGUOUS (two or more people share the name), ask which one, and ask what to call each of them from now on. Then call name_contacts and do the task for the one they chose. Afterwards use those names, also when you speak. Never pick one yourself.
@@ -865,13 +870,14 @@ When you finish a task, say so in one short sentence. If the user says stop or g
             putJsonObject("systemInstruction") { putJsonArray("parts") { addJsonObject { put("text", SYSTEM + "\n\nSCRIPT: speak, write and type only in English or Hinglish using Latin letters. Never use Devanagari unless the user explicitly asks for it." + policy + wakeRule + userMemoryNote() + ContactBook.note(app) + InstantControls.note(app) + (if (InstantControls.instantOn(app)) instantPrompt else "") + (if (catalog.isNotBlank()) "\n\nSaved skills:\n$catalog" else "\n\nSaved skills: none yet.") + (if (recent.isNotBlank()) "\n\nRecent tasks (memory from earlier sessions, newest first):\n$recent" else "")) } } }
             putJsonObject("contextWindowCompression") { putJsonObject("slidingWindow") {} }
             putJsonObject("sessionResumption") { resumeHandle?.let { put("handle", it) } }   // a dropped or timed-out connection continues the same conversation
+            val vad = TurnTiming.of(InstantControls.instantOn(app), app.latestPrefs.silenceSec)
             if (fastVad) putJsonObject("realtimeInputConfig") {
                 // The "Silence before action" setting decides when the model answers: Instant = 50 ms, otherwise at least 0.5 s.
                 putJsonObject("automaticActivityDetection") {
                     put("startOfSpeechSensitivity", "START_SENSITIVITY_HIGH")
-                    put("endOfSpeechSensitivity", "END_SENSITIVITY_HIGH")
-                    put("prefixPaddingMs", if (InstantControls.instantOn(app)) 20 else 40)
-                    put("silenceDurationMs", if (InstantControls.instantOn(app)) 50 else maxOf(500, (app.latestPrefs.silenceSec * 1000).toInt()))
+                    put("endOfSpeechSensitivity", vad.endSensitivity)
+                    put("prefixPaddingMs", vad.prefixMs)
+                    put("silenceDurationMs", vad.silenceMs)
                 }
                 // The user can always interrupt, except in "only act when I say Vani" mode.
                 put("activityHandling", "START_OF_ACTIVITY_INTERRUPTS")
@@ -1536,6 +1542,14 @@ When you finish a task, say so in one short sentence. If the user says stop or g
                     val blocked = try { ensureAwake(svc, drv) } catch (e: CancellationException) { throw e } catch (e: Throwable) { null }
                     if (blocked != null) return Res(false, blocked, name)
                 }
+        if (com.vani.app.executor.FileManagerOverlay.isOpen) when (name) {
+            "tap_node", "tap_element", "tap_coordinates", "double_tap", "hold_element", "type_text", "scroll", "drag", "drag_node", "draw", "read_screen", "look_screen" ->
+                return Res(false, "FAILED: Vani's file manager sheet is open and covers the screen, so nothing behind it can be read or touched. For a folder or file use the files tool (op cd to go inside a folder, list to see what is in it, open for a file). For anything else call files with op close_manager first.", name)
+            "open_url", "web_search" -> com.vani.app.executor.FileManagerOverlay.close()
+            "launch_app" -> if (!com.vani.app.executor.FileNames.isManager(s("appName").ifBlank { s("packageName") })) com.vani.app.executor.FileManagerOverlay.close()
+        }
+        if (name == "tap_element" && com.vani.app.executor.TapTalk.isTalk(s("query")))
+            return Res(false, "NOT DONE: \"${s("query")}\" is part of a sentence the user was saying, not something on the screen. Do not tap anything; answer them in words.", name)
         return try {
             val note: String = when (name) {
                 "launch_app" -> {
@@ -1990,8 +2004,15 @@ When you finish a task, say so in one short sentence. If the user says stop or g
                     desc = "Remember PIN/password"
                     val pw = s("password")
                     if (pw.isBlank()) throw StepFailure("What is the PIN or password?")
-                    app.settings.savePassword(pw)
-                    "VERIFIED: PIN/password saved on the phone, encrypted. It will be used whenever a password or PIN is needed, including offline saved tasks."
+                    val gh = com.vani.app.data.GitToken.find(pw)
+                    if (gh != null) {
+                        desc = "Save GitHub token"
+                        com.vani.app.selfpatch.GitHubUpdater(app).token = gh
+                        "VERIFIED: that was a GitHub token, so it was saved as the GitHub token for git_manage. The PIN/password was not changed. Check it with git_manage action repos."
+                    } else {
+                        app.settings.savePassword(pw)
+                        "VERIFIED: PIN/password saved on the phone, encrypted. It will be used whenever a password or PIN is needed, including offline saved tasks."
+                    }
                 }
                 "type_password" -> {
                     desc = "Enter saved PIN"

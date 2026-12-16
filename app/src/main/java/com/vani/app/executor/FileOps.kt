@@ -116,6 +116,18 @@ class FileOps(val root: File, val trash: File) {
 
     /** A spoken place or name or path -> an existing file/folder. Throws with the candidates when it is not exactly one. */
     fun resolve(spec: String, base: File = rootC, dirsOnly: Boolean = false): File {
+        return try { resolveExact(spec, base, dirsOnly) } catch (e: FileFailure) {
+            // Spoken names often end in the word itself: "open downloads folder". A folder really called "New folder" was tried first.
+            val bare = spec.trim().replace(FOLDER_WORD, "")
+            if (bare.isBlank() || bare == spec.trim() || e.message.orEmpty().startsWith("AMBIGUOUS")) throw e
+            val hit = try { resolveExact(bare, base, true) } catch (e2: FileFailure) { if (e2.message.orEmpty().startsWith("AMBIGUOUS")) throw e2 else throw e }
+            if (hit.isDirectory) hit else throw e
+        }
+    }
+
+    private val FOLDER_WORD = Regex("\\s+(?:folder|directory)$", RegexOption.IGNORE_CASE)
+
+    private fun resolveExact(spec: String, base: File, dirsOnly: Boolean): File {
         val s = spec.trim().trim('"', '\'')
         if (s.isEmpty()) return base
         if (s == "/") return rootC

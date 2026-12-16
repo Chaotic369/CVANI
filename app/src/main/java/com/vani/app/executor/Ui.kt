@@ -64,6 +64,8 @@ interface ScreenDriver {
     /** True when Vani itself is in front and no other window can be read. */
     suspend fun ownAppInFront(): Boolean = false
     suspend fun currentPackage(): String?
+    /** True when one of Vani's own full-screen layers (file sheet, Blackout) hides the app behind it. */
+    suspend fun screenCovered(): Boolean = false
     suspend fun screenSize(): Pair<Int, Int>
     suspend fun tapAt(x: Int, y: Int): Boolean
         suspend fun doubleTapAt(x: Int, y: Int): Boolean = tapAt(x, y) && tapAt(x, y)

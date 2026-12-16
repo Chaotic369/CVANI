@@ -73,6 +73,8 @@ class RepoOps(private val updater: GitHubUpdater) {
         .put("name", r.getString("name"))
         .put("private", r.optBoolean("private"))
         .put("branch", r.optString("default_branch", "main"))
+        .put("pushed", r.optString("pushed_at").take(10))
+        .put("kb", r.optLong("size"))
 
     fun listRepos(): JSONArray {
         val out = JSONArray()

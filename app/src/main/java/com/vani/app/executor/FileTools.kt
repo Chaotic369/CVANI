@@ -142,7 +142,9 @@ object FileTools {
             "unzip", "extract" -> target().let { z -> fo.unzip(z, if (to.isBlank()) z.parentFile!! else fo.dirFor(to, true, base)) }
             "duplicates" -> fo.duplicates(dir()).also { g -> if (g.isNotEmpty()) FileManagerOverlay.results(fo, "${g.size} duplicate groups", g.flatten()) }.let { g -> if (g.isEmpty()) "No duplicate files in ${fo.displayPath(dir())}." else "${g.size} groups of identical files, wasting " + FileOps.human(g.sumOf { it.drop(1).sumOf { f -> f.length() } }) + ": " + g.take(6).joinToString("; ") { it.joinToString(" = ") { f -> fo.displayPath(f) } } }
             "delete_duplicates" -> { val extra = fo.duplicates(dir()).flatMap { it.drop(1) }; gate("delete the extra copies of", extra) ?: extra.joinToString("\n") { fo.delete(it) } }
-            "open" -> { val f = target(); FileManagerOverlay.close(); c.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri(c, f), mime(f)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)); "UNCONFIRMED: asked Android to open ${f.name}." }
+            "open" -> { val f = target()
+                if (f.isDirectory) return FileManagerOverlay.open(c, "/" + fo.displayPath(f).trimStart('/'))
+                FileManagerOverlay.close(); c.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri(c, f), mime(f)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)); "UNCONFIRMED: asked Android to open ${f.name}." }
             "share", "send" -> {
                 val t = targets().filter { it.isFile }; if (t.isEmpty()) throw StepFailure("FAILED: no file to share.")
                 FileManagerOverlay.close()

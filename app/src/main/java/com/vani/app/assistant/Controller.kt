@@ -91,6 +91,7 @@ class Controller(private val ctx: Context, private val repo: Repo, private val s
                     "save_password" -> {
                         val pw = m.args["password"].orEmpty().trim()
                         if (pw.isEmpty()) set { it.copy(status = "Idle", error = "No PIN or password provided.") }
+                        else if (com.vani.app.data.GitToken.find(pw) != null) { set { it.copy(status = "That is a GitHub token. Add it in the GitHub settings; your PIN was not changed.", error = null) } }
                         else { settings.savePassword(pw); set { it.copy(status = "Saved PIN (encrypted)", error = null) } }
                     }
                     "set_auto_pin_pay" -> {

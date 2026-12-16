@@ -74,7 +74,7 @@ object AppVoice {
         r(Tog("askBeforeSend", false, "Ask before sending"), "ask before sending messages", "ask before sending", "ask before send")
         r(Tog("autoReadScreen", false, "Read screen before replies"), "read the screen before each reply", "read screen before reply", "auto read screen")
         r(Tog("autoSaveTasks", false, "Auto save tasks"), "auto save successful tasks", "auto save tasks", "auto save")
-        r(Tog("noWait", true, "No wait"), "no wait mode", "no wait")
+        r(Tog("noWait", false, "No wait"), "no wait mode", "no wait")
         r(Tog("overlayOutline", false, "Overlay outline"), "caption outline", "overlay outline")
         r(Tog("orb", true, "AI orb"), "ai orb")
         r(Tog("glow", true, "Edge glow"), "edge glow")
@@ -615,7 +615,7 @@ object InstantControls {
     fun chain(ctx: Context): Boolean = prefs(ctx).getBoolean("chain", false)
 
     /** System speech only: remove every wait (silence windows, hold timers, loop pauses). Kept in its own file so "Reset controls" does not clear it. */
-    fun noWait(ctx: Context): Boolean = ctx.getSharedPreferences("vani_speech", Context.MODE_PRIVATE).getBoolean("nowait", true)
+    fun noWait(ctx: Context): Boolean = ctx.getSharedPreferences("vani_speech", Context.MODE_PRIVATE).getBoolean("nowait", false)
     fun setNoWait(ctx: Context, v: Boolean) { ctx.getSharedPreferences("vani_speech", Context.MODE_PRIVATE).edit().putBoolean("nowait", v).apply() }
 
     private val APP_VERBS = setOf("open", "launch", "start")

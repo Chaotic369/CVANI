@@ -679,13 +679,15 @@ class StepExecutor(
             val changed = waitFor(minOf(step.timeoutMs, 3000)) {
                 driver.currentPackage() != pkgBefore || driver.root()?.signature() != before || (evBefore > 0L && driver.lastUiEventMs() != evBefore)
             }
-            if (wanted != null && waitFor(3000L) { driver.currentPackage() == wanted } == null)
-                throw StepFailure("The link did not open in $wanted. Do not claim success.", acted = true)
+            val notInFront = wanted != null && waitFor(3000L) { driver.currentPackage() == wanted } == null
+            val hidden = notInFront && driver.screenCovered()
+            if (notInFront && !hidden) throw StepFailure("The link did not open in $wanted. Do not claim success.", acted = true)
             if (changed != null && step.mode != "nosettle") settleWait(if (laneProfile?.fast == true) 600L else 2200L)
             val curPkg = (driver.currentPackage() ?: "").lowercase()
             val inBrowser = curPkg.contains("chrome") || curPkg.contains("browser") || curPkg.contains("firefox") || curPkg.contains("brave") || curPkg.contains("edge") || curPkg.contains("opera")
             if (changed == null && !inBrowser && failOnNoEffect) throw StepFailure("Opening $url had no visible effect", acted = true)
             when {
+                hidden -> "UNCONFIRMED: sent $url to $wanted, but one of Vani's own screens (file manager or Blackout) is covering the display, so I cannot see whether it loaded. Do NOT open it again. Tell the user, and offer to close the cover."
                 changed != null -> "Opened $url"
                 inBrowser -> "Opened $url in browser (still loading; do NOT call open_url or web_search again — wait_until settled and inspect the attached screen)"
                 else -> "Opened $url (screen did not visibly change - NOT confirmed: do not tell the user it opened; check the attached screen)"

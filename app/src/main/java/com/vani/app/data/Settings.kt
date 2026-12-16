@@ -197,9 +197,17 @@ class SettingsRepo(private val ctx: Context) {
     suspend fun savePicoKey(k: String) = edit { it[K.pKey] = SecretBox.encrypt(k.trim()) }
     suspend fun geminiKey(): String? = ctx.store.data.first()[K.gKey]?.let(SecretBox::decrypt)
     suspend fun picoKey(): String? = ctx.store.data.first()[K.pKey]?.let(SecretBox::decrypt)
-    suspend fun savePassword(pw: String) = edit { it[K.vaultPw] = SecretBox.encrypt(pw.trim()) }
+    suspend fun savePassword(pw: String) {
+        require(GitToken.find(pw) == null) { "That is a GitHub token, not a PIN or password." }
+        edit { it[K.vaultPw] = SecretBox.encrypt(pw.trim()) }
+    }
     suspend fun clearPassword() = edit { it.remove(K.vaultPw) }
-    suspend fun savedPassword(): String? = ctx.store.data.first()[K.vaultPw]?.let(SecretBox::decrypt)
+    suspend fun savedPassword(): String? {
+        val v = ctx.store.data.first()[K.vaultPw]?.let(SecretBox::decrypt)
+        if (GitToken.find(v) == null) return v
+        clearPassword()   // saved by an older build: drop it, so the user is asked for the real PIN
+        return null
+    }
     suspend fun setAutoPinPay(v: Boolean) { autoPinPayNow = v; edit { it[K.autoPinPay] = v } }
     suspend fun userRulesNow(): List<String> = decodeRules(ctx.store.data.first()[K.userRules]).also { userRulesCache = it }
     suspend fun addUserRule(rule: String): List<String> {

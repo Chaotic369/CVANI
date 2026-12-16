@@ -42,7 +42,20 @@ object RepoNames {
 
     /** Exact matches win; otherwise every partial match is returned so the user can choose. */
     fun match(spoken: String, all: Collection<String>): List<String> {
-        val q = norm(spoken)
+        val clean = spoken.trim().trimEnd('/').removeSuffix(".git")
+        // "owner/name" or a github.com link: the owner is compared too, because only the last part is a repo name.
+        if (clean.contains('/')) {
+            val parts = clean.split('/').filter { it.isNotBlank() }
+            if (parts.size >= 2) {
+                val owner = norm(parts[parts.size - 2]); val name = norm(parts.last())
+                val full = all.filter { it.contains('/') && norm(it.substringBeforeLast('/')) == owner && norm(it.substringAfterLast('/')) == name }
+                if (full.isNotEmpty()) return full
+                val local = all.filter { !it.contains('/') && norm(it) == name }
+                if (local.isNotEmpty()) return local
+            }
+            return emptyList()
+        }
+        val q = norm(clean)
         if (q.isEmpty()) return emptyList()
         val exact = all.filter { norm(it.substringAfterLast('/')) == q }
         return exact.ifEmpty { all.filter { norm(it.substringAfterLast('/')).contains(q) } }

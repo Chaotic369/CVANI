@@ -229,6 +229,9 @@ class RealNode(private val n: AccessibilityNodeInfo, private val ctx: Context? =
             override suspend fun ownAppInFront(): Boolean =
                 rootInActiveWindow?.packageName?.toString() == packageName && root() == null
 
+            override suspend fun screenCovered(): Boolean =
+                FileManagerOverlay.isOpen || BlackoutOverlay.black || ownAppInFront()
+
             override suspend fun currentPackage(): String? {
                 val activePkg = rootInActiveWindow?.packageName?.toString()
                 if (activePkg != null && activePkg != packageName) return activePkg

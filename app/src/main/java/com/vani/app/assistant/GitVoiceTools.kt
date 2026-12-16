@@ -46,8 +46,11 @@ object GitVoiceTools {
         val yes = arg("confirmed") == "true"
         if (route == GitRouter.Route.UNKNOWN) return GitResult(false, "That action is not supported yet.")
 
-        val remote by lazy { api.listRepos().let { a -> (0 until a.length()).map { a.getJSONObject(it).getString("full") } } }
-        if (action == "repos") return GitResult(true, "You have ${remote.size} repositories.", remote.take(30).joinToString("\n"))
+        val listed by lazy { api.listRepos().let { a -> (0 until a.length()).map { a.getJSONObject(it) } } }
+        val remote by lazy { listed.map { it.getString("full") } }
+        if (action == "repos") return GitResult(true, "You have ${remote.size} repositories.", com.vani.app.git.RepoSummary.of(listed.map {
+            com.vani.app.git.RepoSummary.Info(it.getString("full"), it.optBoolean("private"), it.optString("pushed"), it.optLong("kb"))
+        }))
         if (action == "create_repo") {
             val made = api.createRepo(arg("name"), arg("visibility") != "public")
             return GitResult(true, "Created ${made.getString("full")}.")
