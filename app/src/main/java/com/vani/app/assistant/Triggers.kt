@@ -20,8 +20,6 @@ import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
-import android.media.audiofx.AcousticEchoCanceler
-import android.media.audiofx.NoiseSuppressor
 import android.os.IBinder
 import android.util.Base64
 import androidx.core.app.NotificationCompat
@@ -195,7 +193,9 @@ RIGHT PLACE FIRST: before typing or sending in any chat, the title on the attach
 DONE MEANS VERIFIED: say a task is done only when the last tool result had ok=true and does not say NOT confirmed, and the attached screen (or the control tool's result text) shows the effect. Otherwise say plainly what you could not confirm and try another way; never say done, ho gaya or kar diya on a guess.
 NO FILLER, NO INVENTED PROGRESS: never say you are "processing", "continuing", "still working" or that a "session timed out". Either your next action is a tool call, made now, or you tell the user plainly what is blocking you and what you need. If the same step failed twice, stop repeating it: say what you see and try a different way or ask.
 SPEAK AFTER THE RESULT: do not say sent, done, opened or saved in the same turn as the tool call. Wait for the result. If a result contradicts what you already said, correct it at once ("that did not go through").
-APPS: if find_apps or launch_app says AMBIGUOUS or UNSURE, ask the user which app they mean. Never fall back to a web search or open the closest guess.
+FILE MANAGER: "open file manager", "files" or "file explorer" always means the files tool with op open_manager (the small sheet Vani shows itself). NEVER launch_app for it and never tap another app's file manager. While the sheet is open, use the files tool for every file request: names are looked for in the folder it shows, an empty path means that folder, and a copy or move destination must already exist (mkdir it first if the user wants a new folder).
+APPS: if find_apps or launch_app says AMBIGUOUS or UNSURE, ask the user which app they mean. Never fall back to a web search or open the closest guess. When they choose, call save_app_name so you never ask again. Say an app's package name only if the user asks for it (find_apps lists them).
+PEOPLE: if call, whatsapp_message, send_media, telegram_message or send_sms says AMBIGUOUS (two or more people share the name), ask which one, and ask what to call each of them from now on. Then call name_contacts and do the task for the one they chose. Afterwards use those names, also when you speak. Never pick one yourself.
 FIELDS: type only into the field that belongs to the task. A web form field (a file name, a repo name) is not the browser address bar: tap it first, then type. If paste says no focused input, tap into the editor area, then paste again.
 FRESH IDS: after any action that changes the screen, use element numbers from the newest result only.
 When you finish a task, say so in one short sentence. If the user says stop or goodbye, call end_session."""
@@ -580,6 +580,7 @@ When you finish a task, say so in one short sentence. If the user says stop or g
                 "vanifirst", "alwayson" -> p.vaniFirst.toString()
                 "autoreadscreen", "readscreen" -> p.autoReadScreen.toString()
                 "askbeforesend" -> p.askBeforeSend.toString()
+                "noisecancel", "noisecancellation", "micclean", "echocancel", "echocancellation", "noise" -> MicFx.levelName()
                 "autosavetasks", "autosave" -> p.autoSaveTasks.toString()
                 "autopinpay", "autopin" -> p.autoPinPay.toString()
                 "confirmrisky" -> p.confirmRisky.toString()
@@ -644,6 +645,12 @@ When you finish a task, say so in one short sentence. If the user says stop or g
             "vanifirst", "alwayson" -> { s.setVaniFirst(boolVal); wakeRule = if (boolVal) VaniGate.WAKE_RULE else ""; return "Vani-first wake gate set to $boolVal." }
             "autoreadscreen", "readscreen" -> { s.setAutoReadScreen(boolVal); return "Auto read screen set to $boolVal." }
             "askbeforesend" -> { s.setAskBeforeSend(boolVal); policy = sendingPolicy(boolVal); return "Ask before send set to $boolVal." }
+            "noisecancel", "noisecancellation", "micclean", "echocancel", "echocancellation", "noise" -> {
+                val lv = when { vl in setOf("off", "false", "no", "0", "none") -> 0; vl.contains("normal") || vl.contains("medium") || vl.contains("low") || vl == "1" -> 1
+                    vl in setOf("strong", "high", "max", "maximum", "on", "true", "yes", "2", "more", "increase") -> 2; else -> return "Noise and echo cleaning can be off, normal or strong." }
+                MicFx.setLevel(app, lv)
+                return "Noise and echo cleaning set to ${MicFx.levelName(lv)}. It applies from the next time the microphone opens."
+            }
             "autosavetasks", "autosave" -> { s.setAutoSaveTasks(boolVal); return "Auto save tasks set to $boolVal." }
             "autopinpay", "autopin" -> { s.setAutoPinPay(boolVal); return "Auto PIN/pay set to $boolVal." }
             "confirmrisky" -> { s.setConfirm(boolVal); return "Confirm risky actions set to $boolVal." }
@@ -983,6 +990,10 @@ When you finish a task, say so in one short sentence. If the user says stop or g
                 "whatsapp" to "WhatsApp number, only if different from number", "telegram" to "Telegram number, only if different from number", required = listOf("name")),
             decl("save_contacts", "Remembers many people at once. Use it when the user gives a list of names and numbers.",
                 "entries" to "One per line or separated by |: name=number or name=number,wa=whatsappNumber,tg=telegramNumber", required = listOf("entries")),
+            decl("name_contacts", "Remembers what to call each of several people who share a name, so you never have to ask again. Call it after the user told you which people and what to call them. Say those names from then on.",
+                "entries" to "name=number pairs separated by ; for example Raj office=9876543210; Raj home=9123456780. Use the numbers from the AMBIGUOUS message.", required = listOf("entries")),
+            decl("forget_contact_name", "Forgets a name the user gave to one of several people who share a name.",
+                "name" to "The name to forget, for example Raj office", required = listOf("name")),
             decl("save_app_name", "Remembers that a name always means one specific installed app, for example when two apps have the same name and the user picked one.",
                 "alias" to "The name the user will say", "appName" to "Installed app name (optional if packageName is given)", "packageName" to "Exact package name of the app to use (optional)", required = listOf("alias")),
             decl("find_apps", "Lists installed apps whose name or package matches the words, with their package names. Use it when two apps may share a name.",
@@ -993,7 +1004,7 @@ When you finish a task, say so in one short sentence. If the user says stop or g
                 "op" to "find|add|edit|add_number|remove_number|delete|undo|favorite|duplicates|merge|list|open", "name" to "The contact's name as the user said it, or a number, to find an existing contact",
                 "number" to "Phone number (add, add_number, remove_number)", "email" to "Email (add)", "company" to "Company (add)", "note" to "Note (add)",
                 "field" to "For edit: name, number, email, company, note or nickname", "value" to "For edit: the new value. For add_number/remove_number: the number. For favorite: on or off", "label" to "For add_number: mobile, home or work", required = listOf("op")),
-            decl("files", "Phone file manager and file manipulation, done by the phone itself with no screen taps. op: list, info, storage (space used and free), biggest, recent, find, read, mkdir, create (new text file), write, append, rename, copy, move, delete (goes to a trash, can be restored), trash, restore, empty_trash, undo (undo the last change), zip, unzip, duplicates, delete_duplicates, open, share, open_manager (show the file manager sheet), close_manager. Every file task shows itself live in a small file manager sheet that pops up on its own; the user dismisses it by tapping outside it or saying close. Names are matched forgivingly (case, spaces, dashes, a missing extension, one typo), so pass the name as the user said it, and if the result says AMBIGUOUS ask which one. find ranks by best match and shows the results on screen. path may be a folder name like Downloads, DCIM, Camera, Documents, a file name, or a full path. For many files use pattern (like *.apk, or by kind: type:images, type:videos, type:audio, type:pdf, type:docs, type:archives, type:apks), older_days or min_mb instead of one path. Deleted items stay in the trash 30 days, then are removed automatically. If the result says CONFIRM, tell the user and call again with confirmed=true only after they say yes.",
+            decl("files", "Phone file manager and file manipulation, done by the phone itself with no screen taps. op: list, info, storage (space used and free), biggest, recent, find, read, mkdir, create (new text file), write, append, rename, copy, move, delete (goes to a trash, can be restored), trash, restore, empty_trash, undo (undo the last change), zip, unzip, duplicates, delete_duplicates, open, share, open_manager (show the file manager sheet), close_manager. Every file task shows itself live in a small file manager sheet that pops up on its own; the user dismisses it by tapping outside it or saying close. Names are matched forgivingly (case, spaces, dashes, a missing extension, one typo), so pass the name as the user said it, and if the result says AMBIGUOUS ask which one. find ranks by best match and shows the results on screen. path may be a folder name like Downloads, DCIM, Camera, Documents, a file name, or a full path; names are looked for first in the folder the sheet is showing, and an empty path means that folder (the storage root when the sheet is closed). op cd shows a folder in the sheet and makes it the current one. A destination folder (to) must already exist: if it does not, mkdir it first, never guess. NEVER launch_app for the file manager or Files: always use this tool. For many files use pattern (like *.apk, or by kind: type:images, type:videos, type:audio, type:pdf, type:docs, type:archives, type:apks), older_days or min_mb instead of one path. Deleted items stay in the trash 30 days, then are removed automatically. If the result says CONFIRM, tell the user and call again with confirmed=true only after they say yes.",
                 "op" to "list|info|storage|biggest|recent|find|read|mkdir|create|write|append|rename|copy|move|delete|trash|restore|empty_trash|undo|zip|unzip|duplicates|delete_duplicates|open|share|open_manager|close_manager",
                 "path" to "File or folder: a place (Downloads, Camera, Documents), a name, or a full path", "to" to "Destination folder for copy, move, unzip", "name" to "New name (rename, mkdir, create, zip) or name to restore",
                 "text" to "Text for create, write, append", "pattern" to "Wildcard such as *.pdf or part of a name, to act on many files", "older_days" to "Only files older than this many days", "min_mb" to "Only files at least this many MB",
@@ -1024,10 +1035,25 @@ When you finish a task, say so in one short sentence. If the user says stop or g
                 "name" to "Saved name of the person", required = listOf("name")),
             decl("forget_app_name", "Deletes a saved app name so it no longer points at one specific app.",
                 "alias" to "The saved app name", required = listOf("alias")),
-            decl("git_manage", "All git and GitHub repository actions. action: clone, init, set_remote, status, add, commit, log, diff, branches, create_branch, switch_branch, delete_branch, merge, fetch, pull, push, force_push, reset_hard, restore, zip_import, zip_export, repos, create_repo, rename_repo, delete_repo, visibility, workflows, run_workflow, job_status. If the result says CONFIRM, ask the user and call again with confirmed=true only after they say yes out loud. If several repos match, ask which.",
-                "action" to "One of the actions above", "repo" to "Repository as spoken; empty = current one", "branch" to "Branch name", "message" to "Commit message",
-                "path" to "File path, or zip file name for zip_import", "name" to "New repo name or workflow name", "visibility" to "public or private",
-                "confirmed" to "true only after the user said yes out loud", required = listOf("action")),
+            decl("git_manage", "Everything for git, GitHub and the files inside a repository. Pick ONE action and pass only the fields it needs. " +
+                "GIT on the phone: clone, init, set_remote, status, add, commit(message), log(limit,path), diff(path), show(ref), branches, create_branch, switch_branch, delete_branch, merge, fetch, pull, push, force_push, push_tags, tag(ref,message), tags, stash, stash_pop, revert(ref), reset_hard, restore(path), zip_import, zip_export, job_status. " +
+                "FILES in a repo (a GitHub repo not on the phone is cloned automatically; changes stay local until commit and push): " +
+                "repo_map (start here: size, languages, key files, tree), understand_repo (reads the whole repo one page at a time: call again with the cursor it returns until it says Finished; deep=true for full files), " +
+                "list_files(path,depth), read_file(path,offset), search_files(query,path), write_file(path,content) creates or overwrites and makes folders as needed, append_file(path,content), " +
+                "edit_file(path,find,replace,all) swaps exact text, delete_file(path) for a file or folder, make_folder(path), move_file(path,to) also renames. " +
+                "GITHUB with no clone: remote_list, remote_read, remote_write, remote_edit, remote_delete, remote_tree, remote_search(query), commits, issues, issue_create(title,body), issue_comment(number,body), issue_close(number), prs, pr_create(title,head,branch=base), pr_merge(number), releases, release_create(tag,title,body), tags_remote, tag_create(tag), " +
+                "REPOS: repos, create_repo, rename_repo, delete_repo, visibility, workflows, run_workflow. " +
+                "ANYTHING ELSE in the GitHub API: github_api(method,endpoint,body as JSON text). " +
+                "To change a file, read it first, then use edit_file with exact lines, or write_file for the whole file. To understand a project, call repo_map, then understand_repo until Finished, and keep going without asking between pages. To save work: commit, then push. " +
+                "If a result says CONFIRM, ask the user and call again with confirmed=true only after they say yes out loud. If several repos match, ask which. If a result says MORE, call the same action again with the offset or cursor it gives.",
+                "action" to "One action from the list", "repo" to "Repository as spoken; empty = current one", "branch" to "Branch name (base branch for pr_create)", "message" to "Commit, tag or stash message",
+                "path" to "File or folder path inside the repo, or zip file name for zip_import", "to" to "Destination path for move_file", "content" to "Full text to write or append",
+                "find" to "Exact existing text for edit_file", "replace" to "New text for edit_file", "all" to "true to replace every match in edit_file", "query" to "Words to search for",
+                "offset" to "Character offset from a MORE result", "cursor" to "Cursor from understand_repo", "deep" to "true to read whole files in understand_repo", "depth" to "Folder levels for list_files (1 to 6)",
+                "limit" to "How many commits for log", "ref" to "Commit id or tag name", "name" to "New repo name or workflow name", "visibility" to "public or private",
+                "title" to "Issue, pull request or release title", "body" to "Issue, comment, pull request or release text; or JSON body for github_api", "number" to "Issue or pull request number",
+                "head" to "Branch to merge from, for pr_create", "tag" to "Tag name for release_create and tag_create", "method" to "GET, POST, PUT, PATCH or DELETE for github_api",
+                "endpoint" to "GitHub API path such as /repos/owner/name/issues for github_api", "confirmed" to "true only after the user said yes out loud", required = listOf("action")),
             decl("set_country_code", "Sets the country code added to bare 10 digit numbers for WhatsApp and Telegram, for example 91 or 1.",
                 "code" to "Country code digits, with or without +", required = listOf("code")),
         )
@@ -1112,10 +1138,12 @@ When you finish a task, say so in one short sentence. If the user says stop or g
             if (rec.state != AudioRecord.STATE_INITIALIZED) {
                 rec.release(); withContext(Dispatchers.Main) { finish("Could not open the microphone.") }; return@launch
             }
-            val aec = runCatching { AcousticEchoCanceler.isAvailable() && AcousticEchoCanceler.create(rec.audioSessionId)?.also { it.setEnabled(true) } != null }.getOrDefault(false)
-            runCatching { if (NoiseSuppressor.isAvailable()) NoiseSuppressor.create(rec.audioSessionId)?.setEnabled(true) }
+            // Kept for the whole recording (an effect nobody holds can be garbage collected and silently switches off), released in finally.
+            val fx = MicFx.attach(rec.audioSessionId)
+            val cleaner = MicCleaner()
             onHeadphones = runCatching { AudioRoute.headphones(app) }.getOrDefault(false)
-            echoSafe = aec || onHeadphones
+            echoSafe = fx.echoCancelled || onHeadphones
+            android.util.Log.i("VaniMic", "Mic: echo canceller=${fx.echoCancelled}, noise suppressor=${fx.noiseSuppressed}, extra cleaning=${MicFx.levelName()}")
             var loudFrames = 0
             var voiceFrames = 0
             val chunk = ByteArray(640)   // instant: 20 ms frames, so the transcript starts arriving sooner
@@ -1129,6 +1157,8 @@ When you finish a task, say so in one short sentence. If the user says stop or g
                     val n = rec.read(chunk, 0, chunk.size)
                     if (n < 0) break
                     if (n == 0) continue
+                    // Software noise gate + residual-echo gate (louder Vani voice = higher bar), before anything measures or sends the audio.
+                    cleaner.process(chunk, n, if (System.currentTimeMillis() - lastPlayAt < 500L) lastPlayRms else 0f)
                     val lvl = rmsOf(chunk, n)
                     // Barge-in needs 100 ms of steady voice, so a short echo spike does not count.
                     loudFrames = if (lvl > LOUD_MIC) loudFrames + 1 else 0
@@ -1143,7 +1173,7 @@ When you finish a task, say so in one short sentence. If the user says stop or g
                     ws?.send("""{"realtimeInput":{"audio":{"data":"$b64","mimeType":"audio/pcm;rate=16000"}}}""")
                     cap?.send(b64)
                 }
-            } finally { cap?.close(); runCatching { rec.stop() }; rec.release(); micOn.value = false }
+            } finally { cap?.close(); runCatching { rec.stop() }; rec.release(); fx.release(); micOn.value = false }
         }
     }
 
@@ -1184,7 +1214,7 @@ When you finish a task, say so in one short sentence. If the user says stop or g
                         while (chain && System.currentTimeMillis() - chainAt < 500L) delay(25)
                         delay(60)
                     }
-                    t.write(c, 0, c.size); lastWrite = System.currentTimeMillis(); playingUntil = lastWrite + 1_400L; app.overlay.pushLiveLevel(rmsOf(c, c.size))
+                    t.write(c, 0, c.size); lastWrite = System.currentTimeMillis(); playingUntil = lastWrite + 1_400L; val pl = rmsOf(c, c.size); lastPlayRms = pl / 5f; lastPlayAt = lastWrite; app.overlay.pushLiveLevel(pl)
                 }
             } finally { playingUntil = 0L; runCatching { t.stop() }; t.release() }
         }
@@ -1192,6 +1222,9 @@ When you finish a task, say so in one short sentence. If the user says stop or g
 
     /** Audio of the current reply has started: keep playing it to the end even if the transcript gate flips mid-sentence (that made the voice stop and start). */
     @Volatile private var turnAudioOpen = false
+    /** How loud Vani's own voice was in the last chunk sent to the speaker (0..1 of full scale), and when. The mic gate uses it against residual echo. */
+    @Volatile private var lastPlayRms = 0f
+    @Volatile private var lastPlayAt = 0L
     @Volatile private var lastLoudMicAt = 0L
     /** Last time the mic heard a steady voice (quieter than a shout). Used with the echo canceller to tell the user from Vani's own voice. */
     @Volatile private var lastVoiceMicAt = 0L
@@ -1245,12 +1278,14 @@ When you finish a task, say so in one short sentence. If the user says stop or g
         val ql = q.trim()
         if (ql.isBlank() || ql.contains('.') || genericApps.containsKey(ql.lowercase()) || ContactBook.findApp(app, ql.lowercase())?.let { app.repo.isInstalled(it) } == true) return@withContext null
         val l = app.repo.installedApps()
-        if (l.any { it.label.equals(ql, true) }) return@withContext null
+        val same = l.filter { it.label.equals(ql, true) }
+        if (same.size > 1) Conflicts.appDoubt(ql, same.map { AppRow(it.label, it.packageName, appHint(it.packageName)) })?.let { return@withContext it }
+        if (same.isNotEmpty()) return@withContext null
         val ranked = l.map { it to NameMatch.score(it.label, ql) }.filter { it.second >= 50 }.sortedByDescending { it.second }
         if (ranked.isEmpty()) return@withContext null   // nothing close: the normal speech-error matching decides
         val top = ranked.filter { it.second >= ranked[0].second - 5 }
         when {
-            top.size > 1 && ranked[0].second < 85 -> "AMBIGUOUS: ${top.size} apps could be \"$ql\": " + top.take(5).joinToString("; ") { it.first.label } + ". Nothing was opened. Ask the user which one."
+            top.size > 1 && ranked[0].second < 85 -> "AMBIGUOUS: ${top.size} apps could be \"$ql\": " + top.take(5).joinToString("; ") { it.first.label } + ". Nothing was opened. Ask the user which one. Package names, for you only (say them only if the user asks): " + Conflicts.packageList(top.take(5).map { AppRow(it.first.label, it.first.packageName) }) + ". When the user chooses, call save_app_name with that packageName so you never have to ask again."
             ranked[0].second <= 55 && ql.length <= 6 -> "UNSURE: the only app that contains \"$ql\" is ${ranked[0].first.label}, which is a weak match. Nothing was opened. Ask the user if they mean it; do not search the web instead."
             else -> null
         }
@@ -1260,8 +1295,21 @@ When you finish a task, say so in one short sentence. If the user says stop or g
         val i = it.indexOf('='); if (i <= 0) null else it.substring(0, i).trim() to it.substring(i + 1).trim()
     }.toMap()
 
+    /** Null when [q] points at one person (or is a name the user gave). Otherwise a message that makes the assistant ask which one, and what to call each. */
+    private suspend fun contactDoubt(q: String): String? = withContext(Dispatchers.IO) {
+        if (q.isBlank() || q.count(Char::isDigit) >= 5) return@withContext null
+        Conflicts.contactDoubt(q, app.repo.peopleNow(), ContactBook.labels(app))
+    }
+
+    /** What tells two apps of the same name apart when spoken: built in, or installed later. */
+    private fun appHint(pkg: String): String = runCatching {
+        val ai = app.packageManager.getApplicationInfo(pkg, 0)
+        if ((ai.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0) "built in" else "installed later"
+    }.getOrDefault("")
+
     private suspend fun resolveContact(name: String): String? = withContext(Dispatchers.IO) {
         if (name.isBlank()) return@withContext null
+        ContactBook.findLabel(app, name)?.number?.takeIf { it.isNotBlank() }?.let { return@withContext it }   // a name the user gave to one person
         ContactBook.findContact(app, name)?.number?.takeIf { it.isNotBlank() }?.let { return@withContext it }
         ContactMatch.find(name, app.repo.peopleNow())?.number?.let { return@withContext it }   // the phone's contacts, from memory
         val (_, _, aliases) = app.repo.snapshot()
@@ -1493,6 +1541,8 @@ When you finish a task, say so in one short sentence. If the user says stop or g
                 "launch_app" -> {
                     val q = s("appName").ifBlank { s("packageName") }
                     desc = "Open $q"
+                    // "file manager" / "files" always means Vani's own file manager sheet, never another app with a similar name
+                    if (com.vani.app.executor.FileNames.isManager(q)) { desc = "Open file manager"; withContext(Dispatchers.IO) { com.vani.app.executor.FileTools.run(app, "open_manager") { "" } } } else {
                     appDoubt(q)?.let { throw StepFailure(it) }
                     val pkg = resolvePackage(q) ?: throw StepFailure("No installed app matches \"$q\".")
                     val fo = fastOpened
@@ -1503,6 +1553,7 @@ When you finish a task, say so in one short sentence. If the user says stop or g
                         "Opened $pkg (the phone had already opened it from your voice)"   // Gemini asked for what the phone already did: do not launch twice
                     } else
                     act(Step(StepType.LAUNCH, value = pkg, timeoutMs = 8000, retries = 0, mode = if (s("fast") == "true") "nosettle" else null))
+                    }
                 }
                 "read_screen" -> { desc = "Read screen"; "Screen attached." }
                 "ai_step" -> { desc = "Look at screen for: ${s("goal")}"; "Screen attached. Use the other tools to do it." }
@@ -1699,7 +1750,7 @@ When you finish a task, say so in one short sentence. If the user says stop or g
                 "open_settings" -> { desc = "Open settings: ${s("page")}"; act(Step(StepType.SYSTEM, value = "open_settings=" + s("page"), retries = 0)) }
                 "device_state" -> { desc = "Device state"; drv.deviceInfo() }
                 "call" -> {
-                    val num = s("number").ifBlank { resolveContact(s("name")) ?: throw StepFailure("No contact or number found for \"${s("name")}\".") }
+                    val num = s("number").ifBlank { contactDoubt(s("name"))?.let { throw StepFailure(it) }; resolveContact(s("name")) ?: throw StepFailure("No contact or number found for \"${s("name")}\".") }
                     desc = "Call ${s("name").ifBlank { num }}"; SystemControl.call(svc, num)
                 }
                 "read_notifications" -> { desc = "Read notifications"; Planner.readNotifications(app, s("app"), d("count")?.toInt() ?: 5) }
@@ -1731,6 +1782,7 @@ When you finish a task, say so in one short sentence. If the user says stop or g
                         }
                         if (number.isEmpty()) throw StepFailure("FAILED: I could not tell who the text is for. Ask the user for the name.")
                     }
+                    if (number.isEmpty()) contactDoubt(who)?.let { throw StepFailure(it) }
                     if (number.isEmpty()) number = resolveContact(who) ?: throw StepFailure("FAILED: no contact or number found for \"$who\". Ask the user.")
                     desc = "Text ${who.ifBlank { number }}"
                     PhoneOps.sendSms(app, number, text, who.ifBlank { number })
@@ -1832,6 +1884,7 @@ When you finish a task, say so in one short sentence. If the user says stop or g
                 "send_media" -> {
                     val kind = s("kind").lowercase().ifBlank { "screenshot" }
                     val who = s("contact").trim().ifBlank { throw StepFailure("Who should I send it to?") }
+                    contactDoubt(who)?.let { throw StepFailure(it) }
                     desc = "Send $kind to $who"
                     val pkg = Messaging.whatsappPkg(app) ?: throw StepFailure("FAILED: WhatsApp is not installed.")
                     val (label, digits) = Messaging.resolve(app, who) ?: throw StepFailure("FAILED: I could not find \"$who\" on WhatsApp. Check that the contact has a phone number.")
@@ -1855,6 +1908,7 @@ When you finish a task, say so in one short sentence. If the user says stop or g
                 "whatsapp_message" -> {
                     val who = s("contact").trim().ifBlank { throw StepFailure("Who should I message?") }
                     val text = s("text").trim().ifBlank { throw StepFailure("What should the message say?") }
+                    contactDoubt(who)?.let { throw StepFailure(it) }
                     desc = "WhatsApp $who"
                     val pkg = Messaging.whatsappPkg(app) ?: throw StepFailure("FAILED: WhatsApp is not installed.")
                     val (label, digits) = Messaging.resolve(app, who) ?: throw StepFailure("FAILED: I could not find \"$who\" on WhatsApp. Check that the contact has a phone number.")
@@ -2022,7 +2076,8 @@ When you finish a task, say so in one short sentence. If the user says stop or g
                 "telegram_message" -> {
                     val who = s("contact").trim().ifBlank { throw StepFailure("Whose Telegram chat should I open?") }
                     desc = "Telegram $who"
-                    val bc = ContactBook.findContact(app, who) ?: throw StepFailure("FAILED: I have no saved number for \"$who\". Ask the user for it and call save_contact.")
+                    contactDoubt(who)?.let { throw StepFailure(it) }
+                    val bc = ContactBook.findLabel(app, who)?.let { BookContact(it.spoken, it.number) } ?: ContactBook.findContact(app, who) ?: throw StepFailure("FAILED: I have no saved number for \"$who\". Ask the user for it and call save_contact.")
                     val d = ContactBook.tgDigits(bc, ContactBook.cc(app)) ?: throw StepFailure("FAILED: \"${bc.name}\" has no number saved.")
                     val tgPkg = listOf("org.telegram.messenger", "org.telegram.messenger.web", "org.thunderdog.challegram").firstOrNull { app.repo.isInstalled(it) } ?: throw StepFailure("FAILED: Telegram is not installed.")
                     app.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("tg://resolve?phone=$d")).setPackage(tgPkg).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -2047,6 +2102,22 @@ When you finish a task, say so in one short sentence. If the user says stop or g
                     desc = "Forget app name $al"
                     if (!ContactBook.forgetApp(app, al)) throw StepFailure("I have no app name \"$al\" saved.")
                     "Forgot the app name \"$al\"."
+                }
+                "name_contacts" -> {
+                    val rows = Conflicts.parseLabels(s("entries"))
+                    if (rows.isEmpty()) throw StepFailure("Give each person's new name and number, like \"Raj office=9876543210; Raj home=9123456780\".")
+                    desc = "Name ${rows.size} people"
+                    val (saved, missed) = ContactBook.nameContacts(app, rows, withContext(Dispatchers.IO) { app.repo.peopleNow() })
+                    if (saved.isEmpty()) throw StepFailure("FAILED: I could not match ${missed.joinToString()} to anyone. Use the number from the AMBIGUOUS message.")
+                    "Saved: " + saved.joinToString("; ") { "\"${it.spoken}\" = ${it.name}" } + (if (missed.isNotEmpty()) ". Not saved (nobody matched): ${missed.joinToString()}" else "") +
+                        ". From now on use these names, also when you speak, and call or message the one the user chose now."
+                }
+                "forget_contact_name" -> {
+                    val sp = s("name").trim().ifBlank { throw StepFailure("Which name should I forget?") }
+                    desc = "Forget name $sp"
+                    val gone = ContactBook.forgetLabel(app, sp) ?: throw StepFailure("I have no name \"$sp\" saved.")
+                    app.repo.deleteAlias(gone.lowercase().trim())
+                    "Forgot the name \"$gone\"."
                 }
                 "set_country_code" -> {
                     val cd = ContactBook.setCc(app, s("code"))

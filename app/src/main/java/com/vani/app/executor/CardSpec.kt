@@ -57,6 +57,7 @@ object CardSpecs {
             "remind_me" -> CardSpec("⏰", "Reminder set", args["text"].orEmpty().take(40))
             "speaker" -> CardSpec("📢", "Speaker", if (args["on"] == "true") "On" else "Off")
             "save_contact", "save_contacts" -> CardSpec("👤", "Saved", args["name"].orEmpty())
+            "name_contacts" -> CardSpec("👥", "Named", args["entries"].orEmpty().take(40))
             "web_search" -> CardSpec("🔎", "Searching", args["query"].orEmpty().take(40))
             "open_url" -> CardSpec("🌐", "Opening", args["url"].orEmpty().removePrefix("https://").take(40))
             "global_action" -> CardSpec("🧭", title(args["action"].orEmpty()))

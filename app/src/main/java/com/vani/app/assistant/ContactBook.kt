@@ -14,8 +14,12 @@ data class BookContact(val name: String, val number: String = "", val whatsapp: 
 @Serializable
 data class BookApp(val alias: String, val packageName: String)
 
+/** "When I say [spoken], I mean the person with this [number]." Used when several people share a name ("Raj office", "Raj home"). */
 @Serializable
-data class Book(val contacts: List<BookContact> = emptyList(), val apps: List<BookApp> = emptyList(), val cc: String = "91")
+data class BookLabel(val spoken: String, val name: String, val number: String)
+
+@Serializable
+data class Book(val contacts: List<BookContact> = emptyList(), val apps: List<BookApp> = emptyList(), val cc: String = "91", val labels: List<BookLabel> = emptyList())
 
 /** Contacts and app names the user taught Vani by talking or typing. Stored on the phone, read by every Live session. */
 object ContactBook {
@@ -94,7 +98,9 @@ object ContactBook {
         val b = load(c)
         val cn = other.contacts.map { norm(it.name) }.toSet()
         val an = other.apps.map { norm(it.alias) }.toSet()
-        write(c, b.copy(contacts = b.contacts.filter { norm(it.name) !in cn } + other.contacts, apps = b.apps.filter { norm(it.alias) !in an } + other.apps))
+        val ln = other.labels.map { norm(it.spoken) }.toSet()
+        write(c, b.copy(contacts = b.contacts.filter { norm(it.name) !in cn } + other.contacts, apps = b.apps.filter { norm(it.alias) !in an } + other.apps,
+            labels = b.labels.filter { norm(it.spoken) !in ln } + other.labels))
     }
 
     private fun digitsOf(raw0: String, cc: String): String? {
@@ -117,6 +123,49 @@ object ContactBook {
         if (d.isEmpty()) return@synchronized ""
         write(c, load(c).copy(cc = d))
         d
+    }
+
+    // ---- names the user gave to people who share a name ("Raj office" / "Raj home") ----
+
+    fun labels(c: Context): List<BookLabel> = load(c).labels
+
+    /** The person the user named exactly [q] (case, spaces and punctuation ignored), or null. */
+    fun findLabel(c: Context, q: String): BookLabel? {
+        val key = norm(q)
+        if (key.isEmpty()) return null
+        return load(c).labels.firstOrNull { norm(it.spoken) == key }
+    }
+
+    /** Remembers that [spoken] means the person with [number]. The same name again replaces the old one; one person can have one name only. */
+    fun saveLabel(c: Context, spoken: String, name: String, number: String): BookLabel = synchronized(lock) {
+        val b = load(c); val key = norm(spoken); val tail = number.filter(Char::isDigit).takeLast(10)
+        val n = BookLabel(spoken.trim(), name.trim().ifBlank { spoken.trim() }, number.filter { it.isDigit() || it == '+' })
+        write(c, b.copy(labels = b.labels.filter { norm(it.spoken) != key && it.number.filter(Char::isDigit).takeLast(10) != tail } + n))
+        n
+    }
+
+    fun forgetLabel(c: Context, spoken: String): String? = synchronized(lock) {
+        val b = load(c); val key = norm(spoken)
+        val old = b.labels.firstOrNull { norm(it.spoken) == key } ?: return@synchronized null
+        write(c, b.copy(labels = b.labels.filter { it !== old }))
+        old.spoken
+    }
+
+    /**
+     * Saves each (spoken name, number or full name) pair. Also stored as a call shortcut, so "call raj office" works without the AI.
+     * The shortcut's contact name is the spoken name too, so the bare "raj" can never match one of them by accident.
+     * Returns the saved names and the entries that pointed at nobody.
+     */
+    suspend fun nameContacts(app: VaniApp, rows: List<Pair<String, String>>, people: List<DeviceContact>): Pair<List<BookLabel>, List<String>> {
+        val saved = ArrayList<BookLabel>(); val missed = ArrayList<String>()
+        for ((spoken, target) in rows) {
+            val who = Conflicts.resolveTarget(target, people)
+            if (who == null || who.number.isBlank()) { missed += "$spoken=$target"; continue }
+            val l = saveLabel(app, spoken, who.name, who.number)
+            app.repo.saveAlias(ContactAlias(l.spoken, l.spoken, l.number))
+            saved += l
+        }
+        return saved to missed
     }
 
     fun saveApp(c: Context, alias: String, pkg: String) = synchronized(lock) {
@@ -154,7 +203,9 @@ object ContactBook {
         val sb = StringBuilder("\n\nCONTACTS AND APP NAMES (taught by the user, stored on the phone; never ask for them again):\n")
         sb.append("- When the user gives you a person's number, or many at once, call save_contact or save_contacts right away, exactly as said. The number is used for calls AND for WhatsApp and Telegram; fill whatsapp or telegram only when the user says they differ.\n")
         sb.append("- call X: use call with name. WhatsApp to X: whatsapp_message or send_media with contact. Telegram to X: telegram_message with contact and optional text. Always pass the saved NAME, never a number: the phone looks the number up itself.\n")
-        sb.append("- Forget a person: forget_contact. Forget an app name: forget_app_name. If the user says which country bare 10 digit numbers belong to, call set_country_code. If two saved people match what the user said, ask which one.\n")
+        sb.append("- Forget a person: forget_contact. Forget an app name: forget_app_name. If the user says which country bare 10 digit numbers belong to, call set_country_code. \n")
+        sb.append("- TWO OR MORE PEOPLE WITH ONE NAME (or one first name): never guess. If a tool says AMBIGUOUS, ask which one they mean AND what to call each from now on, then call name_contacts. Next time use those names, also when you speak.\n")
+        sb.append("- TWO APPS WITH ONE NAME: if a tool says AMBIGUOUS, ask which one, then call save_app_name so it is remembered. Tell the user package names only when they ask for them (find_apps lists them).\n")
         sb.append("- When the user wants a name to always mean one app (two apps share a name): if unsure which, call find_apps, ask which one they mean, then call save_app_name with its packageName. launch_app uses it from then on.\n")
         sb.append("- When the user says you opened the wrong app or wants a different one for a site (for example another YouTube app), call find_apps, then save_app_name with alias set to the plain site name (youtube, spotify) and that packageName. Links for that site then open in it.\n")
         sb.append("- A saved app name always beats the official app. When calling open_url for it, pass its packageName. If that app cannot open the link, launch it and search inside it; never switch to another app or the browser.\n")
@@ -167,6 +218,10 @@ object ContactBook {
                 if (it.telegram.isNotBlank()) sb.append(" (separate Telegram number)")
                 sb.append('\n')
             }
+        }
+        if (b.labels.isNotEmpty()) {
+            sb.append("Names the user gave to people who share a name (use exactly these, also when you speak):\n")
+            b.labels.take(60).forEach { sb.append("- \"${it.spoken}\" = ${it.name}\n") }
         }
         if (b.apps.isNotEmpty()) {
             sb.append("Saved app names:\n")

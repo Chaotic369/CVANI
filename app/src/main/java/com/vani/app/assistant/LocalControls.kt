@@ -220,9 +220,9 @@ object LocalControls {
                 Regex("""^(?:blackout|black out)(?: mode| screen)?(?: (on|off))?$""").find(c)?.let { return vt(if (it.groupValues[1] == "off") "blackout_off" else "blackout") }
                 if (c == "stop stopwatch" || c == "cancel stopwatch") return vt("cancel")
 
-        // ---- file manager sheet (file tasks also pop it up by themselves)
-        Regex("""^(?:please )?(?:open|show|launch|start|bring up)(?: the| my)? (?:file manager|files|file explorer|file overlay)(?: please)?$|^(?:file manager|files) (?:kholo|khol do|open)$""").find(c)?.let { return LocalIntent.Control("files", mapOf("op" to "open_manager"), "") }
-        Regex("""^(?:please )?(?:close|hide|dismiss|exit|stop)(?: the| my)? (?:file manager|files|file explorer|file overlay)(?: please)?$|^(?:file manager|files) (?:band karo|close)$""").find(c)?.let { return LocalIntent.Control("files", mapOf("op" to "close_manager"), "") }
+        // ---- file manager sheet (file tasks also pop it up by themselves). "open file manager" is ALWAYS Vani's own sheet, never an installed Files app.
+        Regex("""^(?:please )?(?:open|show|launch|start|bring up|pull up)(?: the| my)? (?:file manager|files|file explorer|file overlay|file sheet|file window)(?: pop ?up| sheet| window| overlay| panel)?(?: please)?$|^(?:file manager|files|file explorer) (?:kholo|khol do|khol|open)$|^(?:file manager|file explorer) (?:pop ?up|sheet|window|overlay|panel)$""").find(c)?.let { return LocalIntent.Control("files", mapOf("op" to "open_manager"), "") }
+        Regex("""^(?:please )?(?:close|hide|dismiss|exit|stop)(?: the| my)? (?:file manager|files|file explorer|file overlay|file sheet|file window)(?: pop ?up| sheet| window| overlay| panel)?(?: please)?$|^(?:file manager|files|file explorer) (?:band karo|close|band kar do)$""").find(c)?.let { return LocalIntent.Control("files", mapOf("op" to "close_manager"), "") }
 
         // ---- navigation / system gestures
         when {

@@ -34,6 +34,7 @@ class VaniApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        runCatching { com.vani.app.assistant.MicFx.init(this) }   // saved noise / echo cleaning level
         runCatching { com.vani.app.data.SpeedLog.attachFile(java.io.File(filesDir, "speed_log.jsonl")) }   // F18
         com.vani.app.executor.ScreenRules.provider = { settings.userRulesCache }
         com.vani.app.executor.SelfHeal.known = { pkg -> com.vani.app.assistant.AppCatalog.known(this, pkg) }

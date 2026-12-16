@@ -115,13 +115,18 @@ class FileOps(val root: File, val trash: File) {
     }
 
     /** A spoken place or name or path -> an existing file/folder. Throws with the candidates when it is not exactly one. */
-    fun resolve(spec: String, base: File = rootC): File {
+    fun resolve(spec: String, base: File = rootC, dirsOnly: Boolean = false): File {
         val s = spec.trim().trim('"', '\'')
         if (s.isEmpty()) return base
+        if (s == "/") return rootC
         val low = s.lowercase().trimEnd('/')
+        // inside a folder the user is looking at, a name that is right there wins over a built-in place ("music" inside Download/Trip)
+        if (base.canonicalFile != rootC && !s.contains('/'))
+            base.listFiles()?.firstOrNull { it.name.equals(s, true) && (!dirsOnly || it.isDirectory) }?.let { return inside(it) }
         ALIASES[low]?.let { return inside(File(rootC, it)).also { f -> if (!f.exists()) throw FileFailure("FAILED: the folder \"$s\" does not exist on this phone.") } }
-        val direct = if (s.startsWith("/")) File(s) else File(base, s)
-        if (direct.exists()) return inside(direct)
+        // "/Download/bca" is counted from the storage root; a real full path like /storage/emulated/0/Download still works
+        val direct = if (s.startsWith("/")) File(s).takeIf { it.exists() } ?: File(rootC, s.trimStart('/')) else File(base, s)
+        if (direct.exists() && (!dirsOnly || direct.isDirectory)) return inside(direct)
         if (s.contains('/')) {
             val first = s.substringBefore('/').lowercase()
             ALIASES[first]?.let { a -> File(File(rootC, a), s.substringAfter('/')).takeIf { it.exists() }?.let { return inside(it) } }
@@ -138,7 +143,7 @@ class FileOps(val root: File, val trash: File) {
             }
             if (cur != null && cur.exists()) return inside(cur)
         }
-        fun rank(root: File) = walk(root).map { it to score(it.name, s) }.filter { it.second > 0 }.toList()
+        fun rank(root: File) = walk(root).filter { !dirsOnly || it.isDirectory }.map { it to score(it.name, s) }.filter { it.second > 0 }.toList()
         var hits = rank(base)
         if (hits.isEmpty() && base != rootC) hits = rank(rootC)
         if (hits.isEmpty()) throw FileFailure("FAILED: nothing named \"$s\" was found.")
@@ -153,11 +158,31 @@ class FileOps(val root: File, val trash: File) {
         else throw FileFailure("AMBIGUOUS: ${top.size} items match \"$s\": " + top.sortedByDescending { it.lastModified() }.take(6).joinToString("; ") { rel(it) } + ". Ask the user which one, then call again with its full path.")
     }
 
-    fun dirFor(spec: String, create: Boolean = false): File {
-        runCatching { resolve(spec) }.getOrNull()?.let { if (it.isDirectory) return it else throw FileFailure("FAILED: ${rel(it)} is a file, not a folder.") }
-        if (!create) throw FileFailure("FAILED: the folder \"$spec\" does not exist.")
-        val first = spec.substringBefore('/').lowercase()
-        val target = if (spec.startsWith("/")) File(spec) else if (ALIASES.containsKey(first)) File(File(rootC, ALIASES[first]!!), spec.substringAfter('/', "")) else File(rootC, spec)
+    /**
+     * A folder by what the user said. [base] is the folder the user is looking at (names are looked for there first).
+     * Never guesses between several matches (AMBIGUOUS is passed on) and never makes a folder when one already exists.
+     * With [create], a folder that really does not exist is made inside the closest folder that does (never loose in the storage root
+     * unless the root is where the user is), so "Documents/Projects/new" adds only "new".
+     */
+    fun dirFor(spec: String, create: Boolean = false, base: File = rootC): File {
+        val s = spec.trim().trim('"', '\'')
+        val found = try { resolve(s, base, dirsOnly = true) } catch (e: FileFailure) { if (e.message.orEmpty().startsWith("AMBIGUOUS")) throw e else null }
+        if (found != null) { if (found.isDirectory) return found else throw FileFailure("FAILED: ${rel(found)} is a file, not a folder.") }
+        if (!create) throw FileFailure("FAILED: there is no folder called \"$spec\". Check the name, or create that folder first.")
+        val parts = s.split('/').filter { it.isNotBlank() }
+        if (parts.isEmpty()) return base
+        var cur: File = if (s.startsWith("/")) rootC else base.canonicalFile
+        var i = 0
+        while (i < parts.size) {
+            val hit = cur.listFiles()?.firstOrNull { it.isDirectory && it.name.equals(parts[i], true) }
+                ?: (if (i == 0 && cur == rootC) ALIASES[parts[0].lowercase()]?.takeIf { it.isNotEmpty() }?.let { File(rootC, it) }?.takeIf { it.isDirectory } else null)
+            if (hit == null) break
+            cur = hit.canonicalFile; i++
+        }
+        var rest = parts.drop(i)
+        if (i == 0) ALIASES[parts[0].lowercase()]?.takeIf { it.isNotEmpty() }?.let { cur = rootC; rest = it.split('/') + parts.drop(1) }
+        if (rest.isEmpty()) return cur
+        val target = File(cur, rest.joinToString("/"))
         inside(target).mkdirs()
         if (!target.isDirectory) throw FileFailure("FAILED: could not create the folder ${spec}.")
         emit("mkdir", target.canonicalFile)

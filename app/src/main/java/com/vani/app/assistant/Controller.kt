@@ -121,6 +121,10 @@ class Controller(private val ctx: Context, private val repo: Repo, private val s
                         if (pk == null || al.isEmpty()) set { it.copy(status = "Idle", error = "I could not find an app called \u201C$q\u201D.") }
                         else { ContactBook.saveApp(ctx, al, pk); set { it.copy(status = "\u201C$al\u201D now opens $q", error = null) } }
                     }
+                    "files" -> {   // "open file manager": Vani's own sheet, never another app
+                        val said = withContext(Dispatchers.IO) { runCatching { com.vani.app.executor.FileTools.run(ctx, m.args["op"].orEmpty()) { k -> m.args[k].orEmpty() } }.getOrElse { e -> e.message ?: "The file manager failed." } }
+                        set { it.copy(status = said.removePrefix("VERIFIED: ").removePrefix("FAILED: ").take(160), error = null) }
+                    }
                     else -> askGemini(command, withContext(Dispatchers.IO) { repo.installedApps().map { AppDef(it.packageName, it.label) } }.ifEmpty { apps })
                 }
                 LocalIntent.None -> askGemini(command, withContext(Dispatchers.IO) { repo.installedApps().map { AppDef(it.packageName, it.label) } }.ifEmpty { apps })
@@ -268,6 +272,9 @@ class Controller(private val ctx: Context, private val repo: Repo, private val s
         // The contact name is the longest start of the sentence that matches a contact; the rest is the message.
         for (k in words.size - 1 downTo 1) {
             val name = words.take(k).joinToString(" ")
+            if (Conflicts.contactDoubt(name, repo.people(), ContactBook.labels(ctx)) != null) {
+                set { it.copy(status = "Idle", error = "More than one contact is called \u201C$name\u201D. Say the full name, or the name you gave them (use the live assistant to name them).") }; return
+            }
             val found = ContactBook.findContact(ctx, name)?.let { b -> ContactBook.waDigits(b, ContactBook.cc(ctx))?.let { d -> b.name to d } }
                 ?: aliases.firstOrNull { it.alias.equals(name, true) || it.contactName.equals(name, true) }
                 ?.number?.takeIf { it.trim().startsWith("+") }?.let { name to it.filter(Char::isDigit) }
@@ -292,6 +299,9 @@ class Controller(private val ctx: Context, private val repo: Repo, private val s
                 if (pkg == null) { set { it.copy(status = "Idle", error = "WhatsApp is not installed.") }; return }
                 val name = rest.replace(Regex("\\s+(on|in|via|through)\\s+(whatsapp|wa)$", RegexOption.IGNORE_CASE), "")
                     .replace(Regex("^(on\\s+)?(whatsapp|wa)\\s+(to\\s+)?", RegexOption.IGNORE_CASE), "").trim()
+                if (Conflicts.contactDoubt(name, repo.people(), ContactBook.labels(ctx)) != null) {
+                    set { it.copy(status = "Idle", error = "More than one contact is called \u201C$name\u201D. Say the full name, or the name you gave them (use the live assistant to name them).") }; return
+                }
                 val found = ContactBook.findContact(ctx, name)?.let { b -> ContactBook.waDigits(b, ContactBook.cc(ctx))?.let { d -> b.name to d } }
                     ?: aliases.firstOrNull { it.alias.equals(name, true) || it.contactName.equals(name, true) }
                     ?.number?.takeIf { it.trim().startsWith("+") }?.let { name to it.filter(Char::isDigit) }

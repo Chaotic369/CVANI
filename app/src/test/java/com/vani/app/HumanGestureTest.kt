@@ -35,16 +35,36 @@ class HumanGestureTest {
     @Test fun speedIsSlowAtTheEndsAndFastInTheMiddle() {
         val f = HumanGesture.pinch(500, 1000, 60, 400, 700)
         val dist = f.map { fr -> val p = fr.fingers[0]; hypot(p.last().first - p.first().first, p.last().second - p.first().second) }
-        assertTrue(dist[0] < dist[2] && dist.last() < dist[2])
+        assertEquals(3, dist.size)
+        assertTrue(dist[0] < dist[1] && dist[2] < dist[1])
         assertEquals("equal time per slice", f[0].ms, f[1].ms)
     }
 
-    @Test fun durationsGrowWithTravelAndNeverShrinkBelowTheRequest() {
-        assertTrue(HumanGesture.pinchDurationMs(340.0, 450) >= 560)
-        assertEquals(900, HumanGesture.pinchDurationMs(10.0, 900))
-        assertTrue(HumanGesture.dragDurationMs(800.0, 450) > 450)
-        assertEquals("a long request is never cut short", 6000L, HumanGesture.dragDurationMs(100.0, 6000))
+    @Test fun gesturesAreQuickAndNeverSlowerThanAsked() {
+        assertTrue("a normal pinch is quick", HumanGesture.pinchDurationMs(340.0, 450) in 140..320)
+        assertEquals("a pinch is never slower than asked", 200L, HumanGesture.pinchDurationMs(500.0, 200))
+        assertTrue(HumanGesture.dragDurationMs(800.0, 450) in 120..450)
+        assertTrue("longer travel takes longer", HumanGesture.dragDurationMs(900.0, 800) > HumanGesture.dragDurationMs(150.0, 800))
+        assertEquals("an explicit slow request is kept", 6000L, HumanGesture.dragDurationMs(100.0, 6000))
         assertEquals(3000L, HumanGesture.pinchDurationMs(100.0, 3000))
+    }
+
+    @Test fun aFlickIsFastAndGrowsWithDistance() {
+        assertEquals(190L, HumanGesture.flickMs(600.0))
+        assertTrue(HumanGesture.flickMs(1200.0) <= 260)
+        assertTrue(HumanGesture.flickMs(20.0) >= 70)
+        val speed = 600.0 / (HumanGesture.flickMs(600.0) / 1000.0)
+        assertTrue("fast enough to fling ($speed px/s)", speed > 2500)
+    }
+
+    @Test fun aQuickGestureIsOneUnbrokenStrokeAndALongOneHasAtMostThreeSlices() {
+        assertEquals("no dead stop in the middle of a quick pinch", 1, HumanGesture.pinch(500, 1000, 80, 360, 220).size)
+        assertEquals(1, HumanGesture.drag(listOf(100f to 900f, 100f to 300f), 200).size)
+        assertTrue(HumanGesture.pinch(500, 1000, 80, 360, 700).size <= 3)
+        val one = HumanGesture.pinch(500, 1000, 80, 360, 220)[0]
+        assertEquals(220L, one.ms)
+        assertEquals(500.0 - 80 * 0.70710678, one.fingers[0].first().first.toDouble(), 0.01)
+        assertEquals(500.0 - 360 * 0.70710678, one.fingers[0].last().first.toDouble(), 0.01)
     }
 
     @Test fun dragKeepsWaypointsAndEndpointsExactly() {

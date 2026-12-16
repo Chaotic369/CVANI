@@ -65,6 +65,9 @@ class RepoOps(private val updater: GitHubUpdater) {
 
     private fun obj(method: String, path: String, body: JSONObject? = null) = JSONObject(call(method, path, body))
 
+    /** Raw GitHub call for [GitHubRemote]; the caller validates the path. */
+    internal fun request(method: String, path: String, body: JSONObject? = null): String = call(method, path, body)
+
     private fun repoJson(r: JSONObject) = JSONObject()
         .put("full", r.getString("full_name"))
         .put("name", r.getString("name"))

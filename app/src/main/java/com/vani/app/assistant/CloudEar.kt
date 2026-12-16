@@ -4,8 +4,6 @@ import android.annotation.SuppressLint
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
-import android.media.audiofx.AcousticEchoCanceler
-import android.media.audiofx.NoiseSuppressor
 import android.util.Base64
 import kotlinx.coroutines.*
 import okhttp3.OkHttpClient
@@ -24,8 +22,8 @@ class CloudEar(private val scope: CoroutineScope, private val key: suspend () ->
             val k = key()?.takeIf { it.isNotBlank() } ?: return@launch failed()
             val rec = AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, 16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, 8192)
             if (rec.state != AudioRecord.STATE_INITIALIZED) { rec.release(); return@launch failed() }
-            runCatching { if (AcousticEchoCanceler.isAvailable()) AcousticEchoCanceler.create(rec.audioSessionId)?.setEnabled(true) }
-            runCatching { if (NoiseSuppressor.isAvailable()) NoiseSuppressor.create(rec.audioSessionId)?.setEnabled(true) }
+            val fx = MicFx.attach(rec.audioSessionId)   // kept until the recording ends (a dropped effect object is garbage collected and switches off)
+            val cleaner = MicCleaner()
             val cap = Captioner(http, k, final, partial)
             val chunk = ByteArray(640)   // 20 ms frames
             try {
@@ -33,10 +31,11 @@ class CloudEar(private val scope: CoroutineScope, private val key: suspend () ->
                 while (isActive) {
                     val n = rec.read(chunk, 0, chunk.size)
                     if (n < 0) { failed(); break }
+                    if (n > 0) cleaner.process(chunk, n)
                     if (muted()) chunk.fill(0)   // silence instead of Vani's own voice
                     if (n > 0) cap.send(Base64.encodeToString(chunk, 0, n, Base64.NO_WRAP))
                 }
-            } finally { cap.close(); runCatching { rec.stop() }; rec.release() }
+            } finally { cap.close(); runCatching { rec.stop() }; rec.release(); fx.release() }
         }
     }
 

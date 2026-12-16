@@ -63,7 +63,7 @@ object FileTools {
         val o = op.lowercase().trim()
         try {
             when (o) {
-                "manager", "open_manager", "file_manager", "files" -> { ops(c); return FileManagerOverlay.open(c, a("path")) }
+                "manager", "open_manager", "file_manager", "files" -> { val fo = ops(c); return FileManagerOverlay.open(c, a("path").let { p -> if (p.isBlank()) "" else fo.displayPath(fo.resolve(p, FileManagerOverlay.baseFor(fo))) }) }
                 "close_manager", "close_files" -> { FileManagerOverlay.close(); return "VERIFIED: closed the file manager." }
             }
             val live = o !in OTHER_APP
@@ -86,15 +86,26 @@ object FileTools {
         val path = a("path"); val to = a("to"); val name = a("name"); val pattern = a("pattern")
         val days = a("older_days").toIntOrNull() ?: 0; val mb = a("min_mb").toDoubleOrNull() ?: 0.0
         val bulk = pattern.isNotBlank() || days > 0 || mb > 0.0
-        fun dir() = if (path.isBlank()) fo.resolve("") else fo.resolve(path).let { if (it.isDirectory) it else it.parentFile!! }
-        fun targets(): List<File> = if (bulk) fo.select(dir(), pattern, days, mb) else listOf(fo.resolve(path))
+        // "here" is the folder the file manager sheet is showing (the storage root when it is closed): a blank or short name means that folder
+        val base = FileManagerOverlay.baseFor(fo)
+        fun res(spec: String) = fo.resolve(spec, base)
+        /** One named file or folder. A blank name is never "the folder I am in": that would let "delete" remove the folder on screen. */
+        fun target(): File = if (path.isBlank()) throw StepFailure("FAILED: which file or folder? Say its name.") else res(path)
+        fun dir() = if (path.isBlank()) base else res(path).let { if (it.isDirectory) it else it.parentFile!! }
+        fun targets(): List<File> = if (bulk) fo.select(dir(), pattern, days, mb) else listOf(target())
         fun gate(verb: String, t: List<File>): String? =
             if (t.isEmpty()) throw StepFailure("FAILED: no files match.")
             else if (t.size > 1 && !confirmed) "NOT DONE YET. CONFIRM first: $verb ${t.size} items (" + FileOps.human(t.sumOf { it.length() }) + "), for example " + t.take(4).joinToString { it.name } +
                 ". Tell the user exactly this, and only after they say yes call again with confirmed=true. Deleted files stay in the trash and can be restored." else null
         return when (op) {
-            "list", "ls" -> fo.list(fo.resolve(path).let { if (it.isDirectory) it else throw StepFailure("FAILED: not a folder.") }.also { FileManagerOverlay.nav(fo.displayPath(it), true) }, a("sort").ifBlank { "name" })
-            "info" -> fo.resolve(path).let { f -> FileManagerOverlay.reveal(fo, f); fo.info(f) }
+            "list", "ls" -> fo.list(res(path).let { if (it.isDirectory) it else throw StepFailure("FAILED: not a folder.") }.also { FileManagerOverlay.go(fo.displayPath(it)) }, a("sort").ifBlank { "name" })
+            "cd", "go", "goto", "navigate" -> {   // show a folder in the sheet and make it "here" (a file: its folder, with the file highlighted)
+                val f = res(path); val d = if (f.isDirectory) f else f.parentFile ?: f
+                FileManagerOverlay.go(fo.displayPath(d))
+                if (f.isFile) FileManagerOverlay.nav(fo.displayPath(d), true, listOf(fo.displayPath(f)))
+                "VERIFIED: showing ${if (f.isFile) fo.displayPath(f) else fo.displayPath(d)}."
+            }
+            "info" -> res(path).let { f -> FileManagerOverlay.reveal(fo, f); fo.info(f) }
             "storage", "space" -> fo.storage()
             "biggest", "largest" -> fo.biggest(dir()).also { FileManagerOverlay.results(fo, "Biggest files", fo.biggestFiles(dir())) }
             "recent", "newest", "latest" -> fo.recent(dir()).also { FileManagerOverlay.results(fo, "Newest files", fo.recentFiles(dir())) }
@@ -108,25 +119,30 @@ object FileTools {
                 FileManagerOverlay.results(fo, if (l.isEmpty()) "Nothing found" else "${l.size}${if (l.size >= 60) "+" else ""} found · $q", l)
                 if (l.isEmpty()) "No files found for \"$q\"." else "${l.size} found$where2: " + l.take(15).joinToString("; ") { fo.displayPath(it) + (if (it.isDirectory) "/" else " (" + FileOps.human(it.length()) + ")") } + if (l.size > 15) "; ...and ${l.size - 15} more" else ""
             }
-            "read" -> fo.resolve(path).let { f -> FileManagerOverlay.reveal(fo, f); fo.readText(f) }
-            "mkdir", "create_folder", "folder" -> fo.mkdir(fo.dirFor(path.ifBlank { "root" }, true), name.ifBlank { throw StepFailure("What should the folder be called?") })
+            "read" -> res(path).let { f -> FileManagerOverlay.reveal(fo, f); fo.readText(f) }
+            "mkdir", "create_folder", "folder" -> fo.mkdir(fo.dirFor(path, true, base), name.ifBlank { throw StepFailure("What should the folder be called?") })
             "create", "create_file", "write", "append" -> {
-                val f = if (name.isNotBlank()) File(fo.dirFor(path.ifBlank { "root" }, true), name) else runCatching { fo.resolve(path) }.getOrNull() ?: throw StepFailure("FAILED: give a file name.")
+                val f = if (name.isNotBlank()) File(fo.dirFor(path, true, base), name)
+                    else runCatching { res(path) }.getOrNull()?.takeIf { it.isFile }
+                        ?: path.trim().trimEnd('/').takeIf { it.isNotBlank() }?.let { p -> File(fo.dirFor(p.substringBeforeLast('/', ""), true, base), p.substringAfterLast('/')) }
+                        ?: throw StepFailure("FAILED: give a file name.")
+                if (f.isDirectory) throw StepFailure("FAILED: ${f.name} is a folder. Give a file name.")
                 fo.write(f, a("text"), op == "append" || a("append").equals("true", true))
             }
-            "rename" -> fo.rename(fo.resolve(path), name.ifBlank { throw StepFailure("What is the new name?") })
-            "copy" -> { val t = targets(); gate("copy", t) ?: t.joinToString("\n") { fo.copy(it, fo.dirFor(to, true), name.takeIf { n -> n.isNotBlank() && t.size == 1 }) } }
-            "move" -> { val t = targets(); gate("move", t) ?: t.joinToString("\n") { fo.move(it, fo.dirFor(to, true)) } }
+            "rename" -> fo.rename(target(), name.ifBlank { throw StepFailure("What is the new name?") })
+            // the destination must already exist (or be named by its full path): a name that is not found is never turned into a new folder at the storage root
+            "copy" -> { val t = targets(); gate("copy", t) ?: fo.dirFor(to, false, base).let { dst -> t.joinToString("\n") { fo.copy(it, dst, name.takeIf { n -> n.isNotBlank() && t.size == 1 }) } } }
+            "move" -> { val t = targets(); gate("move", t) ?: fo.dirFor(to, false, base).let { dst -> t.joinToString("\n") { fo.move(it, dst) } } }
             "delete", "remove" -> { val t = targets(); gate("delete", t) ?: t.joinToString("\n") { fo.delete(it) } }
             "trash" -> fo.listTrash()
             "restore" -> fo.restore(name.ifBlank { path })
             "empty_trash" -> if (confirmed) fo.emptyTrash() else "NOT DONE YET. This permanently deletes everything in the trash (${fo.listTrash()}). Ask the user, then call again with confirmed=true."
             "undo" -> fo.undoLast()
             "zip", "compress" -> { val t = targets(); fo.zip(t, File(t[0].parentFile, name.ifBlank { (if (t.size == 1) t[0].nameWithoutExtension else "archive") + ".zip" })) }
-            "unzip", "extract" -> fo.unzip(fo.resolve(path), if (to.isBlank()) fo.resolve(path).parentFile!! else fo.dirFor(to, true))
+            "unzip", "extract" -> target().let { z -> fo.unzip(z, if (to.isBlank()) z.parentFile!! else fo.dirFor(to, true, base)) }
             "duplicates" -> fo.duplicates(dir()).also { g -> if (g.isNotEmpty()) FileManagerOverlay.results(fo, "${g.size} duplicate groups", g.flatten()) }.let { g -> if (g.isEmpty()) "No duplicate files in ${fo.displayPath(dir())}." else "${g.size} groups of identical files, wasting " + FileOps.human(g.sumOf { it.drop(1).sumOf { f -> f.length() } }) + ": " + g.take(6).joinToString("; ") { it.joinToString(" = ") { f -> fo.displayPath(f) } } }
             "delete_duplicates" -> { val extra = fo.duplicates(dir()).flatMap { it.drop(1) }; gate("delete the extra copies of", extra) ?: extra.joinToString("\n") { fo.delete(it) } }
-            "open" -> { val f = fo.resolve(path); FileManagerOverlay.close(); c.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri(c, f), mime(f)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)); "UNCONFIRMED: asked Android to open ${f.name}." }
+            "open" -> { val f = target(); FileManagerOverlay.close(); c.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri(c, f), mime(f)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)); "UNCONFIRMED: asked Android to open ${f.name}." }
             "share", "send" -> {
                 val t = targets().filter { it.isFile }; if (t.isEmpty()) throw StepFailure("FAILED: no file to share.")
                 FileManagerOverlay.close()
@@ -138,7 +154,7 @@ object FileTools {
                 c.startActivity(if (pkg != null) i else Intent.createChooser(i, "Share").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 "UNCONFIRMED: opened the share screen for ${t.joinToString { it.name }}${if (pkg != null) " in ${a("app")}" else ""}. Now pick the person on the screen and tap send, then check the screen."
             }
-            else -> throw StepFailure("files op must be open_manager, close_manager, list, info, storage, biggest, recent, find, read, mkdir, create, write, append, rename, copy, move, delete, trash, restore, empty_trash, undo, zip, unzip, duplicates, delete_duplicates, open or share.")
+            else -> throw StepFailure("files op must be open_manager, close_manager, cd, list, info, storage, biggest, recent, find, read, mkdir, create, write, append, rename, copy, move, delete, trash, restore, empty_trash, undo, zip, unzip, duplicates, delete_duplicates, open or share.")
         }
     }
 }

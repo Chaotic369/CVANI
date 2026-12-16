@@ -38,4 +38,27 @@ class GitCoreTest {
         assertEquals(listOf("me/flashv1"), RepoNames.match("flash v one", listOf("me/flashv1", "me/meow")))
         assertEquals(2, RepoNames.match("meow", listOf("me/meow-app", "me/meow-web")).size)
     }
+
+    @Test fun stashTagShowRevertAndLog() {
+        val bare = tmp.newFolder("bare2")
+        Git.init().setBare(true).setDirectory(bare).call().close()
+        val root = tmp.newFolder("work2")
+        val core = GitCore(root, tmp.newFolder("out2")) { "" }
+        assertTrue(core.run("clone", "demo", url = bare.toURI().toString()).ok)
+        File(root, "demo/a.txt").writeText("one")
+        assertTrue(core.run("commit", "demo", message = "first").ok)
+        File(root, "demo/a.txt").writeText("two")
+        assertTrue(core.run("commit", "demo", message = "second").ok)
+        assertTrue(core.run("log", "demo", limit = 1).details.lines().size == 1)
+        assertTrue(core.run("show", "demo").details.contains("two"))
+        assertTrue(core.run("tag", "demo", ref = "v1").ok)
+        assertTrue(core.run("tags", "demo").details.contains("v1"))
+        assertTrue(core.run("revert", "demo").ok)
+        assertEquals("one", File(root, "demo/a.txt").readText())
+        File(root, "demo/a.txt").writeText("dirty")
+        assertTrue(core.run("stash", "demo").ok)
+        assertEquals("one", File(root, "demo/a.txt").readText())
+        assertTrue(core.run("stash_pop", "demo").ok)
+        assertEquals("dirty", File(root, "demo/a.txt").readText())
+    }
 }

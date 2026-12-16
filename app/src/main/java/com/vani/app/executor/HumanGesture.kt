@@ -20,20 +20,34 @@ object HumanGesture {
     /** One slice of the gesture: [ms] long, one polyline per finger (the same number of points for every finger). */
     class Frame(val ms: Long, val fingers: List<List<Pair<Float, Float>>>)
 
-    /** Equal-time slices per gesture. More slices follow the speed curve better, but each one is a separate dispatch. */
-    const val SLICES = 5
+    /**
+     * Equal-time slices per gesture. Every slice is a separate dispatch, and between two dispatches the finger stands still for
+     * 20..300 ms (the next one waits for the previous one to report back): a dead stop in the middle of a pinch or a flick.
+     * So a quick gesture is ONE stroke at full speed, and even a long one has at most [SLICES] slices.
+     */
+    const val SLICES = 3
+    /** Gestures up to this long are one unbroken stroke per finger. */
+    const val ONE_STROKE_MAX_MS = 260L
+    fun sliceCount(totalMs: Long) = if (totalMs <= ONE_STROKE_MAX_MS) 1 else SLICES
     /** Points per slice and finger (start, middle, end) so the arc survives inside a slice. */
     private const val PTS = 3
 
     /** Slow start, fast middle, slow end. */
     fun ease(t: Double): Double { val x = t.coerceIn(0.0, 1.0); return x * x * x * (x * (x * 6 - 15) + 10) }
 
-    /** Time a human needs: never shorter than asked, longer for a longer travel. [travelPx] is the distance one finger moves. */
+    /**
+     * Time a quick, confident pinch takes: about 140 ms for a short travel, 520 ms at most. Never slower than asked; only an explicit
+     * slow request (over 900 ms) is kept as it is. [travelPx] is the distance one finger moves.
+     */
     fun pinchDurationMs(travelPx: Double, requestedMs: Long): Long =
-        max(requestedMs, (380 + 0.6 * travelPx).toLong().coerceIn(150, 2500))
+        if (requestedMs > 900L) requestedMs else min(requestedMs.coerceAtLeast(120L), (110 + 0.45 * travelPx).toLong().coerceIn(140, 520))
 
+    /** Same for a drag: about 120 ms + 0.3 ms per pixel (500 px = 270 ms), 600 ms at most; explicit slow requests (over 900 ms) are kept. */
     fun dragDurationMs(travelPx: Double, requestedMs: Long): Long =
-        max(requestedMs, (260 + 0.5 * travelPx).toLong().coerceIn(150, 4000))
+        if (requestedMs > 900L) requestedMs else min(requestedMs.coerceAtLeast(120L), (120 + 0.3 * travelPx).toLong().coerceIn(120, 600))
+
+    /** A swipe / flick over [distancePx]: 70 ms + 0.2 ms per pixel, so 600 px takes 190 ms (about 3000 px/s), which is what makes a list or a card fly. */
+    fun flickMs(distancePx: Double): Long = (70 + 0.2 * distancePx).toLong().coerceIn(70, 260)
 
     /**
      * Two fingers opposite each other around ([cx], [cy]) on the diagonal, radius [r0] -> [r1] (r1 > r0 zooms in),
@@ -77,12 +91,13 @@ object HumanGesture {
     }
 
     private fun slices(at: (Double) -> List<Pair<Float, Float>>, fingers: Int, totalMs: Long): List<Frame> {
-        val each = max(1L, totalMs / SLICES)
-        return (0 until SLICES).map { k ->
-            val p0 = ease(k.toDouble() / SLICES); val p1 = ease((k + 1).toDouble() / SLICES)
+        val n = sliceCount(totalMs)
+        val each = max(1L, totalMs / n)
+        return (0 until n).map { k ->
+            val p0 = ease(k.toDouble() / n); val p1 = ease((k + 1).toDouble() / n)
             val marks = (0 until PTS).map { j -> p0 + (p1 - p0) * j / (PTS - 1) }
-            val samples = marks.mapIndexed { j, p -> at(if (k == 0 && j == 0) 0.0 else if (k == SLICES - 1 && j == PTS - 1) 1.0 else p) }
-            val ms = if (k == SLICES - 1) max(1L, totalMs - each * (SLICES - 1)) else each
+            val samples = marks.mapIndexed { j, p -> at(if (k == 0 && j == 0) 0.0 else if (k == n - 1 && j == PTS - 1) 1.0 else p) }
+            val ms = if (k == n - 1) max(1L, totalMs - each * (n - 1)) else each
             Frame(ms, List(fingers) { f -> samples.map { it[f] } })
         }
     }

@@ -32,8 +32,25 @@ object FileManagerOverlay {
     @Volatile private var busy = 0
     /** After the user dismisses the sheet, the rest of the same task must not pop it back up. */
     @Volatile private var quietUntil = 0L
+    /** The folder the sheet is showing right now ("" = the storage root), so "create folder x" lands where the user is looking. */
+    @Volatile var cwd = ""
+        private set
+    /** Right after a voice "go to", ignore the page's own position reports until it has caught up. */
+    @Volatile private var holdUntil = 0L
 
     val isOpen: Boolean get() = web != null
+
+    /** The folder voice and tools should treat as "here": the sheet's folder while it is open, the storage root otherwise. */
+    fun baseFor(fo: FileOps): File {
+        if (!isOpen) return fo.at("")
+        return runCatching { fo.at(cwd) }.getOrNull()?.takeIf { it.isDirectory } ?: fo.at("")
+    }
+
+    /** Shows [rel] in the sheet and makes it "here". */
+    fun go(rel: String) {
+        cwd = norm(rel); holdUntil = System.currentTimeMillis() + 1500L
+        nav(rel, true, emptyList(), go = true)
+    }
 
     // ---------- open and close ----------
     /** "open file manager": shows the sheet (at [spec] when given). */
@@ -41,8 +58,10 @@ object FileManagerOverlay {
         val fo = FileTools.ops(c)
         val start = runCatching { if (spec.isBlank()) "" else fo.resolve(spec).let { if (it.isDirectory) it else it.parentFile ?: it }.let(fo::displayPath) }.getOrNull() ?: ""
         quietUntil = 0L
-        if (!show(c, norm(start))) throw StepFailure("FAILED: Vani needs permission to draw over other apps (or the accessibility service on) to show the file manager.")
-        if (isOpen && start.isNotEmpty()) nav(start, true)
+        if (!show(c, norm(start))) throw StepFailure(
+            if (VaniAccessibilityService.instance == null && !Settings.canDrawOverlays(c)) "FAILED: Vani needs permission to draw over other apps (or the accessibility service on) to show the file manager."
+            else "FAILED: the file manager did not appear in time. Say open file manager again.")
+        if (isOpen && start.isNotEmpty()) go(start)
         return "VERIFIED: the file manager is open${if (start.isNotEmpty() && start != "/") " at $start" else ""}. Say what to do with the files; say close when done."
     }
 
@@ -52,7 +71,7 @@ object FileManagerOverlay {
         val v = web ?: return
         quietUntil = System.currentTimeMillis() + 12_000L
         val m = wm
-        web = null; ready = false; queue.clear(); busy = 0
+        web = null; ready = false; queue.clear(); busy = 0; cwd = ""
         runCatching { v.evaluateJavascript("fm.bye()", null) }
         main.postDelayed({ runCatching { m?.removeView(v) }; runCatching { v.destroy() } }, 190L)
     }
@@ -80,7 +99,7 @@ object FileManagerOverlay {
         ).apply { softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN }
         v.loadUrl("file:///android_asset/overlay/files.html")
         if (runCatching { manager.addView(v, p) }.isFailure) { v.destroy(); return@onMain false }
-        web = v; wm = manager; ready = false; startPath = rel; queue.clear()
+        web = v; wm = manager; ready = false; startPath = rel; cwd = rel; queue.clear()
         v.requestFocus()
         true
     } == true
@@ -120,9 +139,11 @@ object FileManagerOverlay {
         ev("op", JSONObject().put("kind", e.kind).put("path", norm(e.path)).put("from", norm(e.from)))
     }
 
-    fun nav(rel: String, dir: Boolean, hi: List<String> = emptyList()) {
+    /** [go] = the page must jump into that folder (it becomes the folder shown); without it the page only reveals the spot. */
+    fun nav(rel: String, dir: Boolean, hi: List<String> = emptyList(), go: Boolean = false) {
         if (!isOpen) return
-        ev("nav", JSONObject().put("path", norm(rel)).put("dir", dir).put("hi", JSONArray(hi.map(::norm))))
+        if (go && dir) { cwd = norm(rel); holdUntil = System.currentTimeMillis() + 1500L }
+        ev("nav", JSONObject().put("path", norm(rel)).put("dir", dir).put("go", go).put("hi", JSONArray(hi.map(::norm))))
     }
     /** Shows a file or folder the task looked at (info, read). */
     fun reveal(fo: FileOps, f: File) {
@@ -141,7 +162,7 @@ object FileManagerOverlay {
         if (Looper.myLooper() == Looper.getMainLooper()) return runCatching(block).getOrNull()
         val latch = CountDownLatch(1); var out: T? = null
         main.post { out = runCatching(block).getOrNull(); latch.countDown() }
-        latch.await(2, TimeUnit.SECONDS)
+        latch.await(6, TimeUnit.SECONDS)   // the first WebView on a cold phone can take a few seconds
         return out
     }
 
@@ -153,6 +174,8 @@ object FileManagerOverlay {
 
         @JavascriptInterface fun ready() = pageReady(c)
         @JavascriptInterface fun close() = FileManagerOverlay.close()
+        /** The page tells the phone which folder it is showing (after the user taps into one by hand, or a voice "go to"). */
+        @JavascriptInterface fun here(p: String) { if (System.currentTimeMillis() >= holdUntil) cwd = norm(p) }
 
         @JavascriptInterface fun ls(rel: String): String = runCatching {
             val a = JSONArray()

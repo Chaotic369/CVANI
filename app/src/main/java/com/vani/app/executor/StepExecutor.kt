@@ -1162,8 +1162,9 @@ class StepExecutor(
         else null
         val b = targetBounds?.takeIf { (it.r - it.l) > w * 0.15f && (it.b - it.t) > h * 0.12f }
             ?: Bounds((w * 0.10).toInt(), (h * 0.18).toInt(), (w * 0.90).toInt(), (h * 0.84).toInt())
-        val frac = (amount ?: if (fast) 0.82f else 0.58f).coerceIn(0.12f, 0.92f)
-        val dur = if (fast) 130L else 380L
+        val frac = (amount ?: if (fast) 0.86f else 0.66f).coerceIn(0.12f, 0.92f)
+        // A flick by default (the driver turns this into about 70 ms + 0.2 ms per pixel); only an asked-for amount is a slow, controlled drag.
+        val dur = if (fast) 110L else if (amount != null) 700L else 300L
         val kbTop = driver.keyboardTop()
         fun cl(v: Int, lo: Int, hi: Int) = v.coerceIn(lo, hi.coerceAtLeast(lo))
         val ok = if (dir == "up" || dir == "down") {
@@ -1261,9 +1262,9 @@ class StepExecutor(
                 thumbBefore = runCatching { driver.regionThumb(f.cx, f.cy) }.getOrNull()
             }
             val sigBefore = curRoot.signature()
-            if (!driver.pinchRadii(f.cx, f.cy, f.r0, f.r1, 450)) throw StepFailure("The pinch gesture was rejected (needs Android 7+ and the accessibility service)")
-            waitFor(1000) { driver.root()?.signature() != sigBefore }
-            settleWait(900)   // let the zoom animation end before measuring
+            if (!driver.pinchRadii(f.cx, f.cy, f.r0, f.r1, 240)) throw StepFailure("The pinch gesture was rejected (needs Android 7+ and the accessibility service)")
+            waitFor(650) { driver.root()?.signature() != sigBefore }
+            settleWait(450)   // let the zoom animation end before measuring
             val afterRoot = driver.root()
             var reading = afterRoot?.let { PinchMeasure.measure(before, PinchMeasure.treeItems(it, w, h, f.cx, f.cy, Int.MAX_VALUE)) }
             if (reading == null && ocrBefore != null) {

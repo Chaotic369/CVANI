@@ -1323,6 +1323,7 @@ Tools: switch_mode(mode), vani_settings(action,key,value), window_manage(action,
             .replace(Regex("\\s+"), " ")
             .trim()
         if (candidate.length < 3) return null
+        if (com.vani.app.executor.FileNames.isManager(norm) || com.vani.app.executor.FileNames.isManager(candidate)) return null   // the file manager is Vani's own sheet, never an app with a similar name
         val pm = app.packageManager
         val mainIntent = Intent(Intent.ACTION_MAIN, null).addCategory(Intent.CATEGORY_LAUNCHER)
         val activities = runCatching { pm.queryIntentActivities(mainIntent, 0) }.getOrDefault(emptyList())
@@ -1457,43 +1458,99 @@ Tools: switch_mode(mode), vani_settings(action,key,value), window_manage(action,
     private val STEP_SPLIT = Regex("\\s*(?:,|\\band then\\b|\\bthen\\b|\\band\\b)\\s*|\\s+(?=(?:open|tap|click|create|make|type)\\b)", RegexOption.IGNORE_CASE)
     private val CREATE_STEP = Regex("^(?:create|make)(?: a| an| the)?(?: new)?(?: (folder|text file|file))?(?: name[d]?| called)? (.+?)(?: inside(?: it)?)?$", RegexOption.IGNORE_CASE)
 
-    /** "open file manager open download create folder bca create sem 1 create notes.txt": each step in order, any app, offline. */
-    /** "open file manager, open downloads, create folder bca, create sem 1": done by the phone itself, shown live in the file sheet (no screen taps). */
-    private suspend fun runFileWorkflow(steps: List<String>, mySeq: Int): Boolean {
-        fun fileTool(op: String, vararg kv: Pair<String, String>) = FileTools.run(app, op) { k -> kv.firstOrNull { it.first == k }?.second ?: "" }
-        fun norm(p: String) = if (p == "/") "" else p.trim('/')
-        var cwd = ""; var kind = "folder"
-        for (step in steps) {
-            if (!active || mySeq != turnSeq) return true
-            val low = step.lowercase().trim()
-            val create = CREATE_STEP.matchEntire(step)
-            val failed = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                try {
-                    when {
-                        Regex("(?:open|show) (?:the )?(?:file manager|files)").matches(low) -> fileTool("open_manager")
-                        Regex("(?:go )?(?:back|up)").matches(low) -> { cwd = cwd.substringBeforeLast('/', ""); fileTool("list", "path" to cwd.ifBlank { "root" }) }
-                        create != null -> {
-                            if (create.groupValues[1].isNotBlank()) kind = create.groupValues[1].lowercase()
-                            val name = create.groupValues[2].trim()
-                            if (name.contains('.')) kind = "file"
-                            if (kind == "folder") { fileTool("mkdir", "path" to cwd.ifBlank { "root" }, "name" to name); cwd = if (cwd.isBlank()) name else "$cwd/$name" }   // go inside, so the next item is created in it
-                            else fileTool("create", "path" to cwd.ifBlank { "root" }, "name" to name, "text" to "")
-                        }
-                        else -> {
-                            val target = step.replace(Regex("^(?:open|go to|show)(?: the)? ", RegexOption.IGNORE_CASE), "")
-                            val fo = FileTools.ops(app)
-                            val f = runCatching { fo.resolve(if (cwd.isBlank()) target else "$cwd/$target") }.getOrElse { fo.resolve(target) }
-                            if (f.isDirectory) { cwd = norm(fo.displayPath(f)); fileTool("list", "path" to cwd.ifBlank { "root" }) } else fileTool("open", "path" to fo.displayPath(f))
-                        }
-                    }
-                    null
-                } catch (e: Exception) { e.message ?: "failed" }
+    /**
+     * The file manager sheet, by voice: "open file manager, open downloads, create folder bca, create sem 1, copy a.pdf to documents, rename x to y, delete z, undo, close".
+     * Runs when the sheet is open or the sentence starts with "open file manager". Every name is looked for in the folder the sheet is showing, so
+     * nothing lands in the storage root by accident, and a destination that is not found is reported instead of being made up.
+     * A sentence that is not about files (or an "open chrome" that matches no file) is left to the normal handlers.
+     */
+    private suspend fun tryFileVoice(said: String, mySeq: Int): Boolean {
+        val parsed = FileVoice.parse(said, FileManagerOverlay.isOpen) ?: return false
+        if (parsed.cmds.isEmpty()) return false
+        val first = parsed.cmds.first()
+        if (first.soft) {   // "open chrome" while the sheet is open: only ours when a file or folder of that name is really there
+            val fo = FileTools.opsOrNull(app)
+            if (fo != null) {
+                val miss = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    try { fo.resolve(first.args["path"].orEmpty(), FileManagerOverlay.baseFor(fo)); false } catch (e: Exception) { !e.message.orEmpty().startsWith("AMBIGUOUS") }
+                }
+                if (miss) return false
             }
-            if (failed != null) { say(failed.removePrefix("FAILED: ").take(120), false); return true }
-            delay(250L)
         }
-        confirmQuietly("Done.")
+        logBrain("rules", "file voice of ${parsed.cmds.size}", said)
+        val (ok, text) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runFileCmds(parsed, mySeq) }
+        if (!active || mySeq != turnSeq) return true
+        if (!ok) say(text.take(160), false) else if (text.isNotBlank()) say(text.take(160), true) else confirmQuietly("Done.")
         return true
+    }
+
+    private fun runFileCmds(parsed: FileVoice.Parsed, mySeq: Int): Pair<Boolean, String> {
+        fun tool(op: String, vararg kv: Pair<String, String>): String = FileTools.run(app, op) { k -> kv.firstOrNull { it.first == k }?.second ?: "" }
+        fun spoken(r: String) = r.removePrefix("VERIFIED: ").removePrefix("UNCONFIRMED: ").trim()
+        var told = ""
+        try {
+            val fo = FileTools.ops(app)
+            fun rel(f: java.io.File) = fo.displayPath(f).let { if (it == "/") "" else it }
+            fun abs(f: java.io.File) = "/" + rel(f)
+            var cur = FileManagerOverlay.cwd
+            fun here() = fo.at(cur)
+            fun fileAt(spec: String) = fo.resolve(spec, here())
+            fun show(d: java.io.File) { cur = rel(d); tool("cd", "path" to abs(d)) }
+            for (cmd in parsed.cmds) {
+                if (!active || mySeq != turnSeq) return true to told
+                val a = cmd.args
+                when (cmd.op) {
+                    "open_manager" -> if (!FileManagerOverlay.isOpen) { tool("open_manager"); cur = FileManagerOverlay.cwd }
+                    "close_manager" -> { tool("close_manager"); return true to "" }
+                    "up" -> { val h = here(); if (rel(h).isEmpty()) told = "Already at the top." else show(h.parentFile ?: fo.at("")) }
+                    "root" -> show(fo.at(""))
+                    "go" -> {
+                        val f = fileAt(a["path"].orEmpty())
+                        if (f.isDirectory) show(f)
+                        else { show(f.parentFile ?: fo.at("")); tool("open", "path" to abs(f)); return true to "Opening ${f.name}." }
+                    }
+                    "create" -> {
+                        val parent = a["in"].orEmpty().let { w -> if (w.isBlank()) here() else fo.dirFor(w, false, here()) }
+                        val name = a["name"].orEmpty()
+                        if (a["kind"] == "file") { tool("create", "path" to abs(parent), "name" to name, "text" to ""); told = "Created $name." }
+                        else { tool("mkdir", "path" to abs(parent), "name" to name); cur = rel(java.io.File(parent, name)) }   // go inside, so the next item is made in it
+                    }
+                    "rename" -> {
+                        val f = fileAt(a["path"].orEmpty())
+                        val nn = FileVoice.keepExtension(f.name, a["name"].orEmpty(), f.isFile)
+                        told = spoken(tool("rename", "path" to abs(f), "name" to nn))
+                    }
+                    "copy", "move" -> {
+                        val src = fileAt(a["path"].orEmpty())
+                        val dst = fo.dirFor(a["to"].orEmpty(), false, here())
+                        told = spoken(tool(cmd.op, "path" to abs(src), "to" to abs(dst)))
+                    }
+                    "delete" -> {
+                        val f = fileAt(a["path"].orEmpty())
+                        if (f.canonicalFile == fo.at("") || (f.isDirectory && f.canonicalFile.parentFile == fo.at("")))
+                            return false to "I will not delete the main folder ${f.name} by voice. Open it and say what inside to delete."
+                        tool("delete", "path" to abs(f)); told = "Deleted ${f.name}. Say undo to bring it back."
+                    }
+                    "undo" -> told = spoken(tool("undo"))
+                    "zip" -> { val f = fileAt(a["path"].orEmpty()); told = spoken(tool("zip", "path" to abs(f), "name" to a["name"].orEmpty())) }
+                    "unzip" -> {
+                        val z = fileAt(a["path"].orEmpty())
+                        val dst = a["to"].orEmpty().let { w -> if (w.isBlank()) "" else abs(fo.dirFor(w, true, here())) }
+                        told = spoken(tool("unzip", "path" to abs(z), "to" to dst))
+                    }
+                    "find" -> told = spoken(tool("find", "name" to a["name"].orEmpty(), "path" to abs(here())))
+                    "read" -> told = spoken(tool("read", "path" to abs(fileAt(a["path"].orEmpty()))))
+                    "list" -> told = spoken(tool("list", "path" to abs(here())))
+                    "share" -> { val f = fileAt(a["path"].orEmpty()); told = spoken(tool("share", "path" to abs(f), "app" to a["app"].orEmpty())); return true to "" }
+                }
+            }
+            if (parsed.leftover != null) return true to "Done, but I did not understand \"${parsed.leftover}\"."
+            return true to told
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e
+        } catch (e: Exception) {
+            val m = (e.message ?: "That did not work.").removePrefix("FAILED: ").replace(Regex("\\. Ask the user.*$"), ".")
+            return false to m
+        }
     }
 
     private suspend fun tryWorkflow(said: String, mySeq: Int): Boolean {
@@ -1503,7 +1560,6 @@ Tools: switch_mode(mode), vani_settings(action,key,value), window_manage(action,
         val steps = line.split(STEP_SPLIT).map { it.trim() }.filter { it.isNotEmpty() }
         if (steps.none { CREATE_STEP.matches(it) }) return false
         logBrain("rules", "workflow of ${steps.size}", said)
-        if (FileManagerOverlay.isOpen || steps.first().matches(Regex("(?:open|show) (?:the )?(?:file manager|files)", RegexOption.IGNORE_CASE))) return runFileWorkflow(steps, mySeq)
 
         suspend fun tool(n: String, vararg kv: Pair<String, String>) =
             live.runLocalTool(n, buildJsonObject { kv.forEach { (k, v) -> put(k, v) } }).first
@@ -1600,6 +1656,9 @@ Tools: switch_mode(mode), vani_settings(action,key,value), window_manage(action,
         lastDone = norm
 
 
+
+        // The file manager sheet: while it is open (or after "open file manager") every file word goes to it, in any engine mode.
+        if (FileManagerOverlay.isOpen || FileVoice.startsWithManager(text)) { if (tryFileVoice(text, mySeq)) return }
 
         // 0. Instant Live mode switching & Vani app settings control
         if (app.latestPrefs.localOffline || app.settings.geminiKey().isNullOrBlank()) {

@@ -30,6 +30,9 @@ object Messaging {
     suspend fun resolve(app: VaniApp, name: String): Pair<String, String>? = withContext<Pair<String, String>?>(Dispatchers.IO) {
         val q = name.trim()
         if (q.isEmpty()) return@withContext null
+        // A name the user gave to one of several people who share a name ("Raj office"), or a number said out loud.
+        ContactBook.findLabel(app, q)?.let { l -> ContactBook.waDigits(BookContact(l.spoken, l.number), ContactBook.cc(app))?.let { return@withContext l.spoken to it } }
+        if (q.count(Char::isDigit) >= 8 && q.all { it.isDigit() || it == '+' || it == ' ' || it == '-' }) ContactBook.waDigits(BookContact(q, q), ContactBook.cc(app))?.let { return@withContext q to it }
         ContactBook.findContact(app, q)?.let { b -> ContactBook.waDigits(b, ContactBook.cc(app))?.let { return@withContext b.name to it } }
         val (_, _, aliases) = app.repo.snapshot()
         val alias = aliases.firstOrNull { it.alias.equals(q, true) || it.contactName.equals(q, true) }

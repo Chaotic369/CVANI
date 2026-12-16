@@ -88,7 +88,7 @@ interface ScreenDriver {
         /** Two-finger gesture around (cx, cy). zoomIn = fingers move apart. */
         suspend fun pinch(zoomIn: Boolean, cx: Int, cy: Int, span: Int, durationMs: Long = 450): Boolean = false
         /** F21: two fingers opposite each other, each [r0] px from ([cx], [cy]) at the start and [r1] px at the end (r1 > r0 zooms in). Callers pass geometry already fitted by [PinchMeasure.fit]. */
-        suspend fun pinchRadii(cx: Int, cy: Int, r0: Int, r1: Int, durationMs: Long = 450): Boolean =
+        suspend fun pinchRadii(cx: Int, cy: Int, r0: Int, r1: Int, durationMs: Long = 240): Boolean =
             pinch(r1 > r0, cx, cy, 2 * maxOf(r0, r1), durationMs)
         /** Straight finger drag; short durations behave like a fling. */
         suspend fun swipeBy(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long): Boolean = false

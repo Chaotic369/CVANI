@@ -175,7 +175,7 @@ function render(focus){
  const T=a=>$(`#tools [data-a=${a}]`);['copy','move','share','ren','del'].forEach(a=>T(a).disabled=!sel.size);T('paste').disabled=!clip;
  const cb=$('#clip');cb.hidden=!clip;if(clip)cb.firstElementChild.textContent=(clip.mode==='move'?'Moving ':'Copying ')+clip.paths.length+(clip.paths.length>1?' items':' item');
  if(focus){const el=L.querySelector(`[data-p="${CSS.escape(focus)}"]`);el&&el.scrollIntoView({block:'nearest',behavior:'smooth'})}
- clearTimeout(render.t);render.t=setTimeout(()=>{if(hi.size){hi.clear();L.querySelectorAll('.new').forEach(e=>e.classList.remove('new'))}},2500)}
+ clearTimeout(render.t);render.t=setTimeout(()=>{if(hi.size){hi.clear();L.querySelectorAll('.new').forEach(e=>e.classList.remove('new'))}},2500);tellHere()}
 function toast(msg,act,fn){const t=$('#toast');t.innerHTML=`<span>${esc(msg)}</span>`+(act?`<button>${act}</button>`:'');t.hidden=false;if(act)t.lastChild.onclick=()=>{fn();t.hidden=true};clearTimeout(tT);tT=setTimeout(()=>t.hidden=true,act?5000:2600)}
 function dlg(html,wire){$('#card').innerHTML=html;$('#dl').hidden=false;wire($('#card'));const i=$('#card input');if(i)setTimeout(()=>{i.focus();i.select()},30)}
 const closeDlg=()=>$('#dl').hidden=true;
@@ -186,6 +186,7 @@ function reveal(dir){ // make folder `dir` visible: expand toward it when it is 
  dir=norm(dir);pinned=null;
  if(dir===cwd||under(cwd,dir)){for(let x=dir;x!==cwd&&x;x=dn(x))open.add(x)}else{cwd=dir}
  if(searchOn)closeSearch(true)}
+let lastHere=null;function tellHere(){if(cwd!==lastHere){lastHere=cwd;nat('here',cwd)}} // the phone must know which folder is on screen, so "create folder x" lands here
 function nav(p){cwd=norm(p);sel.clear();pinned=null;if(searchOn)closeSearch(true);render()}
 function bust(...ps){ps.forEach(p=>cache.delete(norm(p)))}
 function openSearch(v){searchOn=true;pinned=null;$('#sbar').hidden=false;$('#q').value=v||'';render();if(!v)$('#q').focus()}
@@ -201,6 +202,7 @@ async function handle(e){
  const k=e.kind,p=norm(e.path),f=norm(e.from);
  if(k==='refresh'){cache.clear();return render()}
  if(k==='busy'){busyN=Math.max(0,busyN+(e.on?1:-1));B.classList.toggle('work',busyN>0);return}
+ if(k==='nav'&&e.go&&e.dir){bust(e.path);hi.clear();nav(p);return}   // a voice "go to": that folder becomes the one shown
  if(k==='nav'){bust(e.path);reveal(e.dir?p:dn(p)||'');(e.hi||[]).forEach(h=>hi.add(norm(h)));sel.clear();return render(e.hi&&e.hi[0]&&norm(e.hi[0]))}
  if(k==='results'){pinned={title:e.title,items:(e.paths||[]).map(x=>({p:norm(x.p||x),d:!!x.d}))};searchOn=false;$('#q').value='';return render()}
  bust(dn(p),p,f&&dn(f));

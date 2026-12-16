@@ -17,11 +17,19 @@ data class GitResult(val ok: Boolean, val say: String, val details: String = "")
 
 /** The one place that decides: local git (JGit) or the GitHub API. */
 object GitRouter {
-    enum class Route { JGIT, API, UNKNOWN }
+    enum class Route { JGIT, API, FILES, REMOTE, UNKNOWN }
     private val local = setOf("clone", "init", "set_remote", "status", "add", "commit", "log", "diff", "branches", "create_branch",
-        "switch_branch", "delete_branch", "merge", "fetch", "pull", "push", "force_push", "reset_hard", "restore", "zip_import", "zip_export")
+        "switch_branch", "delete_branch", "merge", "fetch", "pull", "push", "force_push", "reset_hard", "restore", "zip_import", "zip_export",
+        "tag", "tags", "push_tags", "stash", "stash_pop", "revert", "show")
     private val api = setOf("repos", "create_repo", "rename_repo", "delete_repo", "visibility", "workflows", "run_workflow")
-    fun route(action: String) = when (action) { in local -> Route.JGIT; in api -> Route.API; else -> Route.UNKNOWN }
+    /** Files and folders inside a cloned repo. */
+    val files = setOf("list_files", "read_file", "write_file", "append_file", "edit_file", "delete_file", "make_folder", "move_file", "search_files", "repo_map", "understand_repo")
+    /** GitHub API without a clone. */
+    val remote = setOf("remote_list", "remote_read", "remote_write", "remote_edit", "remote_delete", "remote_tree", "remote_search", "commits", "issues",
+        "issue_create", "issue_comment", "issue_close", "prs", "pr_create", "pr_merge", "releases", "release_create", "tags_remote", "tag_create", "github_api")
+    /** Slow network or disk jobs: one at a time, reported by job_status. Everything else answers at once. */
+    val long = setOf("clone", "pull", "push", "force_push", "push_tags", "fetch", "zip_import", "zip_export")
+    fun route(action: String) = when (action) { in local -> Route.JGIT; in api -> Route.API; in files -> Route.FILES; in remote -> Route.REMOTE; else -> Route.UNKNOWN }
 }
 
 object RepoNames {
@@ -58,7 +66,8 @@ class GitCore(private val root: File, private val exportDir: File, private val t
     private fun no(say: String, details: String = "") = GitResult(false, say, details)
     private fun ask(what: String) = no("CONFIRM: $what Say yes to go ahead.")
 
-    fun run(action: String, repo: String, branch: String = "", message: String = "", path: String = "", url: String = "", confirmed: Boolean = false): GitResult = try {
+    fun run(action: String, repo: String, branch: String = "", message: String = "", path: String = "", url: String = "", confirmed: Boolean = false,
+            ref: String = "", limit: Int = 0): GitResult = try {
         val d = dir(repo)
         when {
             action == "clone" -> if (d.exists()) no("$repo is already on the phone.") else {
@@ -67,13 +76,14 @@ class GitCore(private val root: File, private val exportDir: File, private val t
             }
             action == "init" -> { Git.init().setDirectory(d).setInitialBranch("main").call().close(); ok("Created local repository $repo.") }
             !File(d, ".git").isDirectory -> no("$repo is not on the phone yet. Clone it first.")
-            else -> Git.open(d).use { open(it, d, action, repo, branch, message, path, url, confirmed) }
+            else -> Git.open(d).use { open(it, d, action, repo, branch, message, path, url, confirmed, ref, limit) }
         }
     } catch (e: Exception) {
         no("Git failed: ${(e.message ?: e.javaClass.simpleName).take(160)}")
     }
 
-    private fun open(git: Git, d: File, action: String, repo: String, branch: String, message: String, path: String, url: String, confirmed: Boolean): GitResult {
+    private fun open(git: Git, d: File, action: String, repo: String, branch: String, message: String, path: String, url: String, confirmed: Boolean,
+                     ref: String, limit: Int): GitResult {
         val r = git.repository
         val current = r.branch
         val target = branch.ifBlank { current }
@@ -85,11 +95,45 @@ class GitCore(private val root: File, private val exportDir: File, private val t
                 ok("$repo on $current: ${if (list.isEmpty()) "clean" else "${list.size} changes"}.", list.take(30).joinToString("\n"))
             }
             "add", "commit" -> commit(git, d, action, repo, current, message, confirmed)
-            "log" -> ok("Latest commits on $current.", git.log().setMaxCount(5).call().joinToString("\n") { "${it.name.take(7)} ${it.shortMessage}" })
+            "log" -> ok("Latest commits on $current.", git.log().setMaxCount(if (limit > 0) limit.coerceAtMost(50) else 5)
+                .apply { if (path.isNotBlank()) addPath(path) }.call().joinToString("\n") { "${it.name.take(7)} ${it.shortMessage}" })
             "diff" -> ByteArrayOutputStream().let { out ->
-                git.diff().setOutputStream(out).call()
-                ok(if (out.size() == 0) "No unstaged changes." else "Diff is ready.", out.toString("UTF-8").take(3000))
+                git.diff().setOutputStream(out).apply { if (path.isNotBlank()) setPathFilter(org.eclipse.jgit.treewalk.filter.PathFilter.create(path)) }.call()
+                ok(if (out.size() == 0) "No unstaged changes." else "Diff is ready.", out.toString("UTF-8").take(8000))
             }
+            "show" -> r.resolve(ref.ifBlank { "HEAD" })?.let { id ->
+                val out = ByteArrayOutputStream()
+                val c = org.eclipse.jgit.revwalk.RevWalk(r).use { rw ->
+                    val c = rw.parseCommit(id)
+                    val before = if (c.parentCount > 0) rw.parseCommit(c.getParent(0).id).tree else null
+                    org.eclipse.jgit.diff.DiffFormatter(out).use { f -> f.setRepository(r); f.format(before, c.tree) }
+                    c
+                }
+                ok("${c.name.take(7)} ${c.shortMessage}", out.toString("UTF-8").take(8000))
+            } ?: no("I can't find commit ${ref.ifBlank { "HEAD" }}.")
+            "tags" -> ok("Tags in $repo.", git.tagList().call().joinToString("\n") { Repository.shortenRefName(it.name) }.ifEmpty { "none" })
+            "tag" -> if (ref.isBlank()) no("What should the tag be called?") else {
+                git.tag().setName(ref).setAnnotated(message.isNotBlank()).apply { if (message.isNotBlank()) setMessage(message) }.call()
+                ok("Tagged $ref. Say push tags to send it to GitHub.")
+            }
+            "push_tags" -> if (!confirmed) ask("this pushes all tags of $repo to GitHub.") else {
+                git.push().setCredentialsProvider(creds()).setPushTags().call(); ok("Pushed tags of $repo.")
+            }
+            "stash" -> if (git.stashCreate().setIncludeUntracked(true).setWorkingDirectoryMessage(message.ifBlank { "Vani stash" }).call() == null) ok("Nothing to stash.")
+                else ok("Stashed your changes. Say stash pop to bring them back.")
+            "stash_pop" -> {
+                val list = git.stashList().call().toList()
+                if (list.isEmpty()) ok("There is no stash.") else {
+                    git.stashApply().setStashRef(list[0].name).call()
+                    git.stashDrop().setStashRef(0).call()
+                    ok("Brought your stash back.")
+                }
+            }
+            "revert" -> r.resolve(ref.ifBlank { "HEAD" })?.let { id ->
+                val c = org.eclipse.jgit.revwalk.RevWalk(r).use { it.parseCommit(id) }
+                val done = git.revert().include(c).call()
+                if (done == null) no("Revert stopped on a conflict. Nothing was auto-resolved.") else ok("Reverted ${c.name.take(7)} ${c.shortMessage}.")
+            } ?: no("I can't find commit ${ref.ifBlank { "HEAD" }}.")
             "branches" -> ok("You are on $current.", git.branchList().call().joinToString { Repository.shortenRefName(it.name) })
             "create_branch" -> { git.checkout().setCreateBranch(true).setName(branch).call(); ok("Created and switched to $branch.") }
             "switch_branch" -> {

@@ -3,8 +3,6 @@ package com.vani.app.assistant
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
-import android.media.audiofx.AcousticEchoCanceler
-import android.media.audiofx.NoiseSuppressor
 import android.util.Log
 import com.k2fsa.sherpa.onnx.*
 import kotlinx.coroutines.CoroutineScope
@@ -72,8 +70,8 @@ class GaplessEar(
             val minBuf = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
             val ar = try { AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minBuf, 16000)) } catch (t: Throwable) { null }
             if (ar == null || ar.state != AudioRecord.STATE_INITIALIZED) { running = false; runCatching { ar?.release() }; runCatching { rec.release() }; onFail(); return@launch }
-            runCatching { if (AcousticEchoCanceler.isAvailable()) AcousticEchoCanceler.create(ar.audioSessionId)?.setEnabled(true) }
-            runCatching { if (NoiseSuppressor.isAvailable()) NoiseSuppressor.create(ar.audioSessionId)?.setEnabled(true) }
+            val fx = MicFx.attach(ar.audioSessionId)   // kept until the recording ends (a dropped effect object is garbage collected and switches off)
+            val cleaner = MicCleaner()
             val stream = rec.createStream()
             val buf = ShortArray(800)   // 50 ms
             var last = ""
@@ -84,6 +82,7 @@ class GaplessEar(
                     if (n < 0) break
                     if (n == 0) continue
                     if (muted()) { last = ""; rec.reset(stream); continue }   // drop Vani's own voice
+                    cleaner.process(buf, n)
                     val f = FloatArray(n)
                     var sum = 0.0
                     for (i in 0 until n) { val v = buf[i] / 32768f; f[i] = v; sum += v * v }
@@ -102,7 +101,7 @@ class GaplessEar(
                 Log.w(TAG, "ear stopped: ${t.message}")
             } finally {
                 running = false
-                runCatching { ar.stop() }; runCatching { ar.release() }
+                runCatching { ar.stop() }; runCatching { ar.release() }; fx.release()
                 runCatching { stream.release() }; runCatching { rec.release() }
             }
         }

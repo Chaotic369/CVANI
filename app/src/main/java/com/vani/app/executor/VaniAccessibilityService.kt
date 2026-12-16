@@ -306,13 +306,27 @@ class RealNode(private val n: AccessibilityNodeInfo, private val ctx: Context? =
 
             override suspend fun swipeBy(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long): Boolean {
                 val (w, h) = realScreenSize()
-                val (fx1, fy1) = clampPt(x1, y1, w, h)
-                val (fx2, fy2) = clampPt(x2, y2, w, h)
-                val dur = durationMs.coerceIn(60, 3500)
-                // Controlled vertical scrolls end with a slow 24px tail (about 120px/s, below the fling threshold), so the list
-                // stops where the finger stops. Sideways swipes keep their speed: pagers need it to turn the page.
+                val a = clampPt(x1, y1, w, h); val b = clampPt(x2, y2, w, h)
+                val fx1 = a.first; var fy1 = a.second; val fx2 = b.first; var fy2 = b.second
+                val vertical = kotlin.math.abs(fy2 - fy1) > kotlin.math.abs(fx2 - fx1)
+                // A vertical swipe that starts on the open keyboard scrolls nothing: lift the whole swipe above the keyboard.
+                if (vertical) {
+                    val kb = keyboardTop()
+                    if (kb < h) {
+                        val lim = (kb - 24).toFloat()
+                        val low = maxOf(fy1, fy2)
+                        if (low > lim) { val up = low - lim; val top = h * 0.12f; fy1 = (fy1 - up).coerceAtLeast(top); fy2 = (fy2 - up).coerceAtLeast(top) }
+                    }
+                }
+                val dist = kotlin.math.hypot(fx2 - fx1, fy2 - fy1)
+                // A person flicks: about 70 ms + 0.2 ms per pixel, so a list or a recents card flies and a dismiss swipe is not a slow drag.
+                // Only an explicit slow request (700 ms or more, e.g. "scroll a little") keeps its own time and the soft landing below.
+                val precise = durationMs >= 700L
+                val dur = if (precise) durationMs.coerceIn(60, 3500) else minOf(durationMs.coerceAtLeast(60), HumanGesture.flickMs(dist.toDouble()))
                 val dy = fy2 - fy1
-                if (dur >= 260L && Build.VERSION.SDK_INT >= 26 && kotlin.math.abs(dy) > kotlin.math.abs(fx2 - fx1) && kotlin.math.abs(dy) > 72f) {
+                if (precise && Build.VERSION.SDK_INT >= 26 && vertical && kotlin.math.abs(dy) > 72f) {
+                    // Controlled vertical scroll: ends with a slow 24px tail (about 120px/s, below the fling threshold), so the list
+                    // stops where the finger stops.
                     val t = 24f / kotlin.math.abs(dy)
                     val sx = fx2 - (fx2 - fx1) * t
                     val sy = fy2 - dy * t
@@ -324,7 +338,13 @@ class RealNode(private val n: AccessibilityNodeInfo, private val ctx: Context? =
                         true   // the list has already moved: never report failure, or the caller swipes a second time
                     }
                 }
-                return gesture(Path().apply { moveTo(fx1, fy1); lineTo(fx2, fy2) }, dur)
+                // One unbroken stroke at full speed with a slight curve (a finger never moves on a ruler); it ends at speed, so it flings.
+                val len = dist.coerceAtLeast(1f)
+                val bow = minOf(10f, dist * 0.02f) * (if (((fx1.toInt() * 31 + fy1.toInt()) and 1) == 0) 1f else -1f)
+                val cx = (fx1 + fx2) / 2f + (-(fy2 - fy1) / len) * bow
+                val cy = (fy1 + fy2) / 2f + ((fx2 - fx1) / len) * bow
+                val path = Path().apply { moveTo(fx1, fy1); if (dist >= 80f) quadTo(cx, cy, fx2, fy2) else lineTo(fx2, fy2) }
+                return gesture(path, dur)
             }
 
             override suspend fun dragHold(x1: Int, y1: Int, x2: Int, y2: Int, holdMs: Long, moveMs: Long): Boolean =
@@ -546,7 +566,7 @@ class RealNode(private val n: AccessibilityNodeInfo, private val ctx: Context? =
 
         private suspend fun withPassThrough(block: suspend () -> Boolean): Boolean {
             val ov = runCatching { VaniApp.get(this).overlay }.getOrNull()
-            if (ov?.setGesturePassThrough(true) == true) delay(35)
+            if (ov?.setGesturePassThrough(true) == true) delay(20)
             return try { block() } finally { ov?.setGesturePassThrough(false) }
         }
 
