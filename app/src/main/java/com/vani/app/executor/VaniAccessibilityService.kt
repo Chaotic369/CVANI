@@ -294,9 +294,9 @@ class RealNode(private val n: AccessibilityNodeInfo, private val ctx: Context? =
             override suspend fun swipe(direction: String, gentle: Boolean): Boolean {
                 val (w, h) = realScreenSize()
                 // Stay inside safe margins: away from top pull-to-refresh, bottom home bar, and left/right edge-back zones.
-                val aUp = if (gentle) .35f else .24f; val aDown = if (gentle) .36f else .28f
-                val b = if (gentle) .65f else .76f
-                val hL = if (gentle) .22f else .18f; val hR = if (gentle) .78f else .82f
+                val aUp = if (gentle) .35f else .18f; val aDown = if (gentle) .36f else .22f
+                val b = if (gentle) .65f else .80f
+                val hL = if (gentle) .22f else .12f; val hR = if (gentle) .78f else .88f
                 return when (direction) {
                     "up" -> swipeBy(w / 2, (h * b).toInt(), w / 2, (h * aUp).toInt(), 300)
                     "down" -> swipeBy(w / 2, (h * aDown).toInt(), w / 2, (h * b).toInt(), 300)
@@ -353,16 +353,19 @@ class RealNode(private val n: AccessibilityNodeInfo, private val ctx: Context? =
             override suspend fun dragHold(x1: Int, y1: Int, x2: Int, y2: Int, holdMs: Long, moveMs: Long): Boolean =
                 dragDrop(listOf(x1 to y1, x2 to y2), holdMs = holdMs, moveMs = moveMs, dropHoldMs = 220L)
 
-            override suspend fun dragDrop(points: List<Pair<Int, Int>>, holdMs: Long, moveMs: Long, dropHoldMs: Long): Boolean {
+            override suspend fun dragDrop(points: List<Pair<Int, Int>>, holdMs: Long, moveMs: Long, dropHoldMs: Long, fling: Boolean): Boolean {
                 if (points.size < 2) return false
                 val (w, h) = realScreenSize()
                 val pts = points.map { (x, y) -> clampPt(x, y, w, h) }
-                val moveDur = moveMs.coerceIn(120, 4000)
+                // A throw (remove / dismiss / send away) keeps one constant fast speed and lifts WHILE MOVING. No end hold, no ease-out:
+                // a finger that stops before it lifts has zero speed on release and the item snaps back where it came from.
+                val dropHold = if (fling) 0L else dropHoldMs
+                val moveDur = if (fling) HumanGesture.flickMs(HumanGesture.polylineLength(pts).toDouble()) else moveMs.coerceIn(120, 4000)
                 // Plain drag/swipe with no lift-hold or drop-settle: dispatch as one smooth multi-point stroke.
-                if (holdMs <= 0L && dropHoldMs <= 0L) {
+                if (holdMs <= 0L && dropHold <= 0L) {
                     // Human drag: eased speed and a slight arc, longer for a longer travel. Quick flicks (< 200 ms) stay plain flings.
                     val travel = HumanGesture.polylineLength(pts)
-                    if (moveDur >= 200L && travel >= 120f &&
+                    if (!fling && moveDur >= 200L && travel >= 120f &&
                         gestureFrames(HumanGesture.drag(pts, HumanGesture.dragDurationMs(travel.toDouble(), moveDur)))) return true
                     val p = Path().apply { moveTo(pts[0].first, pts[0].second); for (i in 1 until pts.size) lineTo(pts[i].first, pts[i].second) }
                     return gesture(p, moveDur)
@@ -386,14 +389,14 @@ class RealNode(private val n: AccessibilityNodeInfo, private val ctx: Context? =
                         moveTo(curX, curY)
                         for (i in 1 until pts.size) lineTo(pts[i].first, pts[i].second)
                     }
-                    val keepForDrop = dropHoldMs > 0L
+                    val keepForDrop = dropHold > 0L
                     val move = if (prev != null) prev.continueStroke(movePath, 0, moveDur, keepForDrop)
                         else GestureDescription.StrokeDescription(movePath, 0, moveDur, keepForDrop)
                     if (!dispatchStrokesRaw(listOf(move))) return false
                     // Phase 3: Settle-Hold at destination so folders, drop slots and reorder lists lock in before finger lift.
                     if (keepForDrop) {
                         val dx = (ex + 0.2f).coerceAtMost((w - 2).toFloat())
-                        val drop = move.continueStroke(Path().apply { moveTo(ex, ey); lineTo(dx, ey) }, 0, dropHoldMs.coerceIn(80, 2000), false)
+                        val drop = move.continueStroke(Path().apply { moveTo(ex, ey); lineTo(dx, ey) }, 0, dropHold.coerceIn(80, 2000), false)
                         if (!dispatchStrokesRaw(listOf(drop))) return false
                     }
                     true

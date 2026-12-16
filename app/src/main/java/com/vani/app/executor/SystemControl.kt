@@ -170,6 +170,13 @@ object SystemControl {
                     return if (settle(true, 1200)) "Playing now." else "Sent play but nothing is playing: no player app has a session. Open the music app and tap play."
                 }
                 val now = System.currentTimeMillis()
+                // Flash the music card the moment a media command arrives (voice, model tool or fast path alike).
+                when (v.lowercase()) {
+                    "pause", "stop", "play", "resume", "play_pause", "toggle" -> "toggle"
+                    "next" -> "next"
+                    "previous", "prev" -> "prev"
+                    else -> null
+                }?.let { k -> LiveStatus.musicFlash.tryEmit(k); BlackoutOverlay.flashMusic(k) }
                 when (v.lowercase()) {
                     "pause", "stop" -> doPause()
                     "play", "resume" -> doPlay()

@@ -165,6 +165,12 @@ body.bdark .sys-tile.warn .sys-sub{color:#9a5b5b;background:transparent}
 .npb #npp{width:32px;height:32px;background:transparent;opacity:1;margin:0}
 .npb #npp svg.i{width:17px;height:17px;color:var(--on)}
 .npxw{display:none}
+/* flash when a voice media command runs */
+#m::after{content:"";position:absolute;inset:0;border-radius:inherit;background:var(--on);opacity:0;pointer-events:none}
+#m.flash::after{animation:npflash .7s ease-out}
+@keyframes npflash{0%{opacity:0}22%{opacity:.16}100%{opacity:0}}
+#m .hit{animation:nphit .7s ease-out}
+@keyframes nphit{0%,100%{transform:scale(1)}30%{transform:scale(1.3);opacity:1}}
 .np.open .npxw{display:block}
 .npx{display:flex;flex-direction:column;align-items:stretch;gap:8px;padding:10px 12px}
 .npv-head{display:flex;align-items:center;gap:10px;width:100%;cursor:pointer}
@@ -513,6 +519,14 @@ else if(!md.dur){paintSk(0)}}catch(e){}}
 m.onclick=function(e){if(blkMoved)return;var b=e.target.closest('button');if(b){if(!md)return;var a=b.dataset.m;
 if(a=='loop'){loop=!loop;b.classList.toggle('on',loop)}else if(a=='close'){dis=md.key;m.classList.remove('show','open');syncLayout()}else{if(a=='toggle'){md.playing=!md.playing;icons()}N.ctl(a,0);setTimeout(poll,300)}return}
 if(e.target.closest('.nph,.npv-head')){m.classList.toggle('open');setTimeout(poll,150)}};
+var flashT=0;
+function flashMusic(k){
+  if(!m.classList.contains('show'))return;
+  m.classList.remove('flash');void m.offsetWidth;m.classList.add('flash');
+  var b=m.querySelector((m.classList.contains('open')?'#full':'#mini')+' [data-m="'+k+'"]');
+  if(b){b.classList.remove('hit');void b.offsetWidth;b.classList.add('hit')}
+  clearTimeout(flashT);flashT=setTimeout(function(){m.classList.remove('flash');if(b)b.classList.remove('hit')},760);
+  setTimeout(poll,400);setTimeout(poll,1300)}
 var seek=false,seekF=0;
 function seekAt(e){var r=$('sk').getBoundingClientRect();seekF=Math.max(0,Math.min(1,(e.clientX-r.left)/(r.width||1)));paintSk(seekF);if(md)$('tc').textContent=fmt(seekF*md.dur)}
 $('sk').onpointerdown=function(e){if(!md||!md.dur)return;seek=true;this.classList.add('drag');try{this.setPointerCapture(e.pointerId)}catch(x){}seekAt(e);e.stopPropagation()};

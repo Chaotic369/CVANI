@@ -33,7 +33,7 @@ class Round10Tests {
     }
 
     @Test fun gesturesAndAnswers() {
-        assertEquals("0.8", m("swipe left")!!.args["x1"])
+        assertEquals("0.88", m("swipe left")!!.args["x1"])
         assertEquals("send", m("tap send")!!.args["query"])
         assertEquals("hold_element", m("long press photos")!!.tool)
         assertEquals("12 times 8 is 96.", m("12 times 8")!!.args["value"])

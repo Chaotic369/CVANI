@@ -97,10 +97,10 @@ interface ScreenDriver {
         /** Long-press at (x1,y1) for [holdMs], then drag to (x2,y2) over [moveMs]: the gesture that picks up an item for drag and drop. */
         suspend fun dragHold(x1: Int, y1: Int, x2: Int, y2: Int, holdMs: Long, moveMs: Long): Boolean = false
         /** Full lift -> multi-waypoint drag -> settle-drop gesture. */
-        suspend fun dragDrop(points: List<Pair<Int, Int>>, holdMs: Long = 0L, moveMs: Long = 450L, dropHoldMs: Long = 0L): Boolean {
+        suspend fun dragDrop(points: List<Pair<Int, Int>>, holdMs: Long = 0L, moveMs: Long = 450L, dropHoldMs: Long = 0L, fling: Boolean = false): Boolean {
             if (points.size < 2) return false
             val (x1, y1) = points.first(); val (x2, y2) = points.last()
-            return if (holdMs > 0) dragHold(x1, y1, x2, y2, holdMs, moveMs) else swipeBy(x1, y1, x2, y2, moveMs)
+            return if (holdMs > 0) dragHold(x1, y1, x2, y2, holdMs, moveMs) else swipeBy(x1, y1, x2, y2, if (fling) 120L else moveMs)
         }
         /** F22: one unbroken stroke made of parts with their own speed. */
         suspend fun strokeRuns(runs: List<StrokeRun>): Boolean =

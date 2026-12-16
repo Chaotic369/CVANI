@@ -11,17 +11,18 @@ import com.vani.app.executor.FileNames
  * open_manager, go Download, create folder bca, create folder sem 1 (inside bca), create file notes.txt (inside sem 1).
  */
 object FileVoice {
-    /** op: open_manager, close_manager, up, root, go, create, rename, copy, move, delete, undo, zip, unzip, find, read, list, share.
+    /** op: open_manager, close_manager, up, root, go, create, rename, copy, move, delete, undo, zip, unzip, find, read, list, share, sharezip,
+     *  edit, info, storage, biggest, recent, duplicates, emptyfolders, sort, hidden.
      *  [soft]: could be about something else on the phone ("open chrome"), so when its name matches nothing the sentence is left to the normal handlers. */
     data class Cmd(val op: String, val args: Map<String, String> = emptyMap(), val soft: Boolean = false)
     class Parsed(val cmds: List<Cmd>, val leftover: String?)
 
     private val I = RegexOption.IGNORE_CASE
     private val LEAD = Regex("^(?:(?:ok|okay|now|and|also|then|please|can you|could you|vani|ab|phir)\\s+)+", I)
-    private val VERBS = "open|go|create|make|new|add|copy|move|cut|delete|remove|trash|rename|zip|unzip|extract|find|search|list|show|undo|close|read|share|back"
+    private val VERBS = "open|go|create|make|new|add|copy|move|cut|delete|remove|trash|rename|zip|unzip|extract|find|search|list|show|undo|close|read|share|back|edit|sort|info|details|storage"
     /** Voice has no punctuation, so steps are cut before a verb. "and" only cuts when a verb follows it, so "photos and videos" stays one name. */
     private val SPLIT = Regex(
-        "\\s*(?:,|;|\\.(?=\\s))\\s*|\\s+(?:and then|then|after that|phir)\\s+|\\s+and\\s+(?=(?:$VERBS)\\b)|\\s+(?=(?:open|create|make|copy|move|delete|remove|rename|zip|unzip|extract|find|undo|close)\\s)",
+        "\\s*(?:,|;|\\.(?=\\s))\\s*|\\s+(?:and then|then|after that|phir)\\s+|\\s+and\\s+(?=(?:$VERBS)\\b)|(?<!\\bas)(?<!\\ba)(?<!\\bin)(?<!\\binto)\\s+(?=(?:open|create|make|copy|move|delete|remove|rename|zip|unzip|extract|find|undo|close)\\s)",
         I
     )
 
@@ -39,6 +40,17 @@ object FileVoice {
     private val READ = Regex("^read (?:me )?(?:the )?(?:file )?(.+)$", I)
     private val LIST = Regex("^(?:list|show)(?: (?:me|all|the|files|folders|items|contents?|here))*$", I)
     private val SHARE = Regex("^(?:share|send) (?:the )?(?:file )?(.+?)(?: (?:on|to|via|in|with) (whatsapp|telegram|gmail|email|drive|instagram|bluetooth))?$", I)
+    private val SHAREZIP = Regex("^(?:share|send) (?:the )?(?:file |folder |files |folders )?(.+?) (?:as|in|into|as a|in a|into a) (?:a )?(?:zip|zipped|zip file|archive)(?: file)?(?: (?:on|to|via|in|with) (whatsapp|telegram|gmail|email|drive|instagram|bluetooth))?$", I)
+    private val STORAGE = Regex("^(?:show |check |open )?(?:the )?(?:storage|space|storage info|storage status|free space|how much (?:storage|space)(?: is)?(?: left| free| used)?|storage kitna hai)$", I)
+    private val BIGGEST = Regex("^(?:show |find |list )?(?:me )?(?:the )?(?:biggest|largest|heaviest)(?: files?| folders?)?(?: here)?$", I)
+    private val RECENT = Regex("^(?:show |find |list )?(?:me )?(?:the )?(?:recent|latest|newest)(?: files?)?(?: here)?$", I)
+    private val DUPES = Regex("^(?:find |show |list )?(?:the )?(?:duplicates?|duplicate files?)$", I)
+    private val EMPTYF = Regex("^(?:find |show |list )?(?:the )?empty folders?$", I)
+    private val SORT = Regex("^sort(?: (?:files|them|the list|list))?(?: by)? (name|date|size|type|newest|oldest|biggest|smallest)$", I)
+    private val HIDDEN = Regex("^(show|hide) hidden(?: files| items)?$", I)
+    private val EDIT = Regex("^(?:edit|modify|change) (?:the )?(?:file |text file )?(.+)$", I)
+    private val INFO = Regex("^(?:info|details|properties|size of|how big is|how big are) (?:of |about |for )?(?:the )?(?:file |folder )?(.+)$", I)
+    private val TEXT = Regex("^(.+?)\\s+(?:with|containing|having)\\s+(?:the\\s+)?(?:text|content|contents|words)\\s+(.+)$", I)
     private val GO = Regex("^(?:open|go to|go into|goto|enter|show|navigate to|jao|khol) (?:the )?(?:folder |file |directory )?(.+)$", I)
     private val IT = Regex("^(?:it|there|here|this folder|that folder)$", I)
     private val FILE_EXT = Regex("\\.[A-Za-z0-9]{1,5}$")
@@ -81,6 +93,13 @@ object FileVoice {
         if (ROOT.matches(step)) return c("root")
         if (UNDO.matches(step)) return c("undo")
         if (LIST.matches(step)) return c("list")
+        if (STORAGE.matches(step)) return c("storage")
+        if (BIGGEST.matches(step)) return c("biggest")
+        if (RECENT.matches(step)) return c("recent")
+        if (DUPES.matches(step)) return c("duplicates")
+        if (EMPTYF.matches(step)) return c("emptyfolders")
+        SORT.matchEntire(step)?.let { m -> return c("sort", "by" to m.groupValues[1].lowercase()) }
+        HIDDEN.matchEntire(step)?.let { m -> return c("hidden", "on" to (m.groupValues[1].lowercase() == "show").toString()) }
         RENAME.matchEntire(step)?.let { m -> return c("rename", "path" to m.groupValues[1].trim(), "name" to m.groupValues[2].trim()) }
         COPYMOVE.matchEntire(step)?.let { m ->
             val op = if (m.groupValues[1].lowercase() == "copy") "copy" else "move"
@@ -90,8 +109,11 @@ object FileVoice {
         ZIP.matchEntire(step)?.let { m -> return c("zip", "path" to m.groupValues[1].trim(), "name" to m.groupValues[2].trim()) }
         UNZIP.matchEntire(step)?.let { m -> return c("unzip", "path" to m.groupValues[1].trim(), "to" to m.groupValues[2].trim()) }
         DELETE.matchEntire(step)?.let { m -> return c("delete", "path" to m.groupValues[1].trim()) }
+        SHAREZIP.matchEntire(step)?.let { m -> return c("sharezip", "path" to m.groupValues[1].trim(), "app" to m.groupValues[2].trim()) }
         SHARE.matchEntire(step)?.let { m -> return c("share", "path" to m.groupValues[1].trim(), "app" to m.groupValues[2].trim()) }
         FIND.matchEntire(step)?.let { m -> return c("find", "name" to m.groupValues[1].trim()) }
+        EDIT.matchEntire(step)?.let { m -> return c("edit", "path" to m.groupValues[1].trim(), soft = true) }
+        INFO.matchEntire(step)?.let { m -> return c("info", "path" to m.groupValues[1].trim(), soft = true) }
         READ.matchEntire(step)?.let { m -> return c("read", "path" to m.groupValues[1].trim(), soft = true) }
         GO.matchEntire(step)?.let { m -> return c("go", "path" to m.groupValues[1].trim(), soft = true) }
         return null
@@ -103,6 +125,8 @@ object FileVoice {
         var k = m.groupValues[1].lowercase()
         var rest = m.groupValues[2].trim().replace(Regex("\\s+(?:inside|in) it$", I), "").trim()
         var place = ""
+        var text = ""
+        TEXT.matchEntire(rest)?.let { t -> rest = t.groupValues[1].trim(); text = t.groupValues[2].trim() }
         val p = PLACE.matchEntire(rest)
         if (p != null) {
             val where = p.groupValues[2].trim()
@@ -116,7 +140,7 @@ object FileVoice {
         if (rest.isEmpty()) return null
         val kind = if (k.isEmpty()) kindIn else if (k == "folder" || k == "directory" || k == "dir") "folder" else "file"
         val isFile = kind == "file" || FILE_EXT.containsMatchIn(rest)
-        return Pair(Cmd("create", mapOf("kind" to (if (isFile) "file" else "folder"), "name" to rest, "in" to place)), kind)
+        return Pair(Cmd("create", mapOf("kind" to (if (isFile) "file" else "folder"), "name" to rest, "in" to place, "text" to (if (isFile) text else ""))), kind)
     }
 
     /** A file renamed to a name without an extension keeps its own ("report.pdf" to "final" gives "final.pdf"). */

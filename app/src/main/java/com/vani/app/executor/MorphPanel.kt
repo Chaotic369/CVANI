@@ -76,10 +76,18 @@ object MorphPanel {
     fun show(app: VaniApp, title: String, body: View, height: Int, ms: Long, wide: Boolean = false) {
         close()
         val dark = BlackoutOverlay.black
+        val orbLook = if (body.tag == "compact") app.overlay.cardLook() else null
         val box = LinearLayout(app).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(app, 14), dp(app, 10), dp(app, 14), dp(app, 10))
-            background = GradientDrawable().apply { cornerRadius = dp(app, 26).toFloat(); setColor(Color.parseColor(if (ink(app) == Color.parseColor("#111827")) "#FFFFFF" else "#15171C")); setStroke(dp(app, 1), Color.parseColor("#22FFFFFF")) }
+            background = GradientDrawable().apply {
+                if (orbLook != null) {
+                    // Same shape and fill as the orb pill. No outline, no shadow.
+                    cornerRadius = orbLook.first.toFloat(); setColor(orbLook.second)
+                } else {
+                    cornerRadius = dp(app, 26).toFloat(); setColor(Color.parseColor(if (ink(app) == Color.parseColor("#111827")) "#FFFFFF" else "#15171C")); setStroke(dp(app, 1), Color.parseColor("#22FFFFFF"))
+                }
+            }
         }
         if (title.isNotBlank()) box.addView(label(app, title.replaceFirstChar { it.uppercase() }).apply {
             textSize = 15f; setTypeface(typeface, android.graphics.Typeface.BOLD); setPadding(0, 0, 0, dp(app, 8))
@@ -88,7 +96,7 @@ object MorphPanel {
         val compact = body.tag == "compact"
         if (compact) {
             box.tag = "compact"
-            box.setPadding(dp(app, 10), dp(app, 4), dp(app, 10), dp(app, 4))
+            box.setPadding(dp(app, 16), dp(app, 9), dp(app, 14), dp(app, 9))
         }
         view = box
         keepMs = ms
@@ -146,34 +154,32 @@ object MorphPanel {
 
     private fun round(color: Int, r: Float) = GradientDrawable().apply { setColor(color); cornerRadius = r }
 
-    /** Icon, name, On/Off and a switch. Tapping anywhere on the row changes the real setting. */
+    /** Minimal toggle: icon, name, flat switch. The icon and track take the accent when on. Tapping anywhere flips the real setting. */
     private fun toggleRow(app: VaniApp, key: String, title: String, start: Boolean): View {
         var on = start
         val accent = runCatching { Color.parseColor(app.latestPrefs.accent) }.getOrDefault(Color.parseColor("#7C5CFF"))
             .let { if (androidx.core.graphics.ColorUtils.calculateLuminance(it) < 0.08) Color.parseColor("#3B82F6") else it }
-        val grey = Color.parseColor("#59808691")
-        val icon = iconView(app, key)
-        val sub = label(app, "").apply { textSize = 11f; alpha = 0.65f }
+        val offTrack = androidx.core.graphics.ColorUtils.setAlphaComponent(ink(app), 0x38)
+        val offIcon = androidx.core.graphics.ColorUtils.setAlphaComponent(ink(app), 0xB0)
+        val icon = iconView(app, key).apply { setPadding(dp(app, 1), dp(app, 1), dp(app, 1), dp(app, 1)) } as SvgIconView
         val track = FrameLayout(app)
-        val thumb = View(app).apply { background = round(Color.WHITE, dp(app, 9).toFloat()); elevation = dp(app, 2).toFloat() }
-        track.addView(thumb, FrameLayout.LayoutParams(dp(app, 18), dp(app, 18)).apply { leftMargin = dp(app, 3); topMargin = dp(app, 3) })
+        val thumb = View(app).apply { background = round(Color.WHITE, dp(app, 7).toFloat()) } // flat: no elevation, no outline
+        track.addView(thumb, FrameLayout.LayoutParams(dp(app, 14), dp(app, 14)).apply { leftMargin = dp(app, 3); topMargin = dp(app, 3) })
         fun paint() {
-            sub.text = if (on) "On" else "Off"; sub.setTextColor(if (on) accent else ink(app)); sub.alpha = if (on) 1f else 0.55f
-            track.background = round(if (on) accent else grey, dp(app, 12).toFloat())
+            track.background = round(if (on) accent else offTrack, dp(app, 10).toFloat())
             thumb.translationX = if (on) dp(app, 16).toFloat() else 0f
+            icon.tint = if (on) accent else offIcon
         }
         paint()
-        val names = LinearLayout(app).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(label(app, title.replaceFirstChar { it.uppercase() }).apply { textSize = 13f; setTypeface(typeface, android.graphics.Typeface.BOLD) })
-            addView(sub)
+        val name = label(app, title.replaceFirstChar { it.uppercase() }).apply {
+            textSize = 14f; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
+            typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
         }
         return LinearLayout(app).apply {
             gravity = android.view.Gravity.CENTER_VERTICAL
-            setPadding(dp(app, 2), dp(app, 2), dp(app, 2), dp(app, 2))
-            addView(icon, LinearLayout.LayoutParams(dp(app, 30), dp(app, 30)))
-            addView(names, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(app, 12) })
-            addView(track, LinearLayout.LayoutParams(dp(app, 40), dp(app, 24)))
+            addView(icon, LinearLayout.LayoutParams(dp(app, 24), dp(app, 24)))
+            addView(name, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(app, 12); rightMargin = dp(app, 12) })
+            addView(track, LinearLayout.LayoutParams(dp(app, 36), dp(app, 20)))
             setOnClickListener {
                 isEnabled = false; on = !on; paint(); stay()
                 app.live.scope.launch {
@@ -181,7 +187,7 @@ object MorphPanel {
                         put("key", kotlinx.serialization.json.JsonPrimitive(key))
                         put("value", kotlinx.serialization.json.JsonPrimitive(if (on) "on" else "off"))
                     })
-                    main.post { stay() }
+                    main.post { isEnabled = true; stay() }
                 }
             }
         }

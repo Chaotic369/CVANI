@@ -1114,9 +1114,9 @@ class StepExecutor(
      * One scroll. Tries directional accessibility scroll first when applicable, then automatically falls back to a
      * safe-margin finger swipe (fixing WebViews, Chrome, Compose, Flutter, maps and custom lists where ACTION_SCROLL fails).
      */
-    private suspend fun scrollOnce(dir: String, amount: Float?, fast: Boolean, container: com.vani.app.data.Target? = null): Boolean {
+    private suspend fun scrollOnce(dir: String, amount: Float?, fast: Boolean, container: com.vani.app.data.Target? = null, slow: Boolean = false): Boolean {
         val root0 = driver.root(); val t0 = textSet(root0)
-        val moved = scrollOnceRaw(dir, amount, fast, container)
+        val moved = scrollOnceRaw(dir, amount, fast, container, slow)
         if (!moved || root0 == null) return moved
         if (!fast) scrollSettle()   // the list is still gliding when the first change shows: taps and reads must wait until it has stopped
         // A clock, an ad rotator or a loader changes the tree without scrolling anything: nearly the same visible texts = the end of the list.
@@ -1143,7 +1143,7 @@ class StepExecutor(
         }
     }
 
-    private suspend fun scrollOnceRaw(dir: String, amount: Float?, fast: Boolean, container: com.vani.app.data.Target? = null): Boolean {
+    private suspend fun scrollOnceRaw(dir: String, amount: Float?, fast: Boolean, container: com.vani.app.data.Target? = null, slow: Boolean = false): Boolean {
         val root = driver.root()
         val (w, h) = driver.screenSize()
         val pkg = (driver.currentPackage() ?: "").lowercase()
@@ -1151,7 +1151,7 @@ class StepExecutor(
         val sc = root?.let { mainScrollable(it, dir, container) }
         val before = root?.signature()
         val fwd = dir == "down" || dir == "right"
-        if (sc != null && amount == null && !fast && !isWebUi) {
+        if (sc != null && amount == null && !fast && !slow && !isWebUi) {
             val evScroll = driver.lastUiEventMs()
             if (sc.scrollDir(dir)) {
                 if (waitFor(600) { driver.root()?.signature() != before } != null) return true
@@ -1164,14 +1164,16 @@ class StepExecutor(
         else null
         val b = targetBounds?.takeIf { (it.r - it.l) > w * 0.15f && (it.b - it.t) > h * 0.12f }
             ?: Bounds((w * 0.10).toInt(), (h * 0.18).toInt(), (w * 0.90).toInt(), (h * 0.84).toInt())
-        val frac = (amount ?: if (fast) 0.86f else 0.66f).coerceIn(0.12f, 0.92f)
-        // A flick by default (the driver turns this into about 70 ms + 0.2 ms per pixel); only an asked-for amount is a slow, controlled drag.
-        val dur = if (fast) 110L else if (amount != null) 700L else 300L
+        // Intensity: slow = a long controlled drag that stops where the finger stops; normal = a flick; fast = two chained hard flings.
+        val power = ScrollPower.of(if (fast) "fast" else if (slow) "slow" else null, amount)
+        val frac = power.frac
+        val dur = power.ms
         val kbTop = driver.keyboardTop()
         fun cl(v: Int, lo: Int, hi: Int) = v.coerceIn(lo, hi.coerceAtLeast(lo))
-        val ok = if (dir == "up" || dir == "down") {
-            val topSafe = maxOf(b.t + ((b.b - b.t) * 0.14).toInt(), (h * 0.18).toInt())
-            val rawBot = minOf(b.b - ((b.b - b.t) * 0.10).toInt(), (h * 0.86).toInt())
+        suspend fun swipeOnce(): Boolean = if (dir == "up" || dir == "down") {
+            // Wider safe area than before (about 8% from the top, 6% from the bottom of the list) so one scroll travels further.
+            val topSafe = maxOf(b.t + ((b.b - b.t) * 0.08).toInt(), (h * 0.12).toInt())
+            val rawBot = minOf(b.b - ((b.b - b.t) * 0.06).toInt(), (h * 0.90).toInt())
             val botSafe = if (kbTop < h) minOf(rawBot, (kbTop - (h * 0.04).toInt()).coerceAtLeast(topSafe + 40)) else rawBot
             val span = ((botSafe - topSafe) * frac).toInt().coerceAtLeast((h * 0.12).toInt())
             val cy = (topSafe + botSafe) / 2
@@ -1193,9 +1195,15 @@ class StepExecutor(
             val safeY = if (kbTop < h) b.cy.coerceAtMost((kbTop - (h * 0.06).toInt()).coerceAtLeast((h * 0.15).toInt())) else b.cy
             driver.swipeBy(x1, safeY, x2, safeY, dur) || driver.swipe(if (fwd) "left" else "right", gentle = true)
         }
+        var ok = false
+        for (i in 0 until power.flings) {
+            val r = swipeOnce()
+            if (i == 0) ok = r else if (!r) break
+            if (i < power.flings - 1) driver.pause(35)   // the second fling lands while the list is still moving, which stacks the speed
+        }
         if (!ok) throw StepFailure("Nothing could be scrolled $dir")
         if (root == null) { react(350); return true }
-        return waitFor(if (fast) 700 else 1100) { driver.root()?.signature() != before } != null
+        return waitFor(if (fast) 900 else if (slow) 1500 else 1100) { driver.root()?.signature() != before } != null
     }
 
     private fun visibleText(root: UiNode?, q: String) = root?.walk()?.any { n -> n.visible && ((n.text?.contains(q, true) == true) || (n.contentDesc?.contains(q, true) == true)) } == true
@@ -1203,10 +1211,12 @@ class StepExecutor(
     private suspend fun scrollStep(step: Step): String {
         val dir = (step.value ?: "down").lowercase()
         val container = if (step.mode.equals("until", true)) null else step.target
-        when (step.mode?.lowercase()) {
+        val mode = ScrollPower.norm(step.mode)
+        when (mode) {
             "top", "bottom" -> {
-                val d = if (step.mode.equals("top", true)) "up" else "down"; var stuck = 0; var n = 0
-                while (n < 40 && stuck < 2) { n++; if (scrollOnce(d, step.amount, true, container)) stuck = 0 else stuck++ }
+                val d = if (mode == "top") "up" else "down"; var stuck = 0; var n = 0
+                // Each pass is two hard flings over about 94% of the list, so even a long feed gets there in a few passes.
+                while (n < 40 && stuck < 2) { n++; if (scrollOnce(d, null, true, container)) stuck = 0 else stuck++ }
                 return "Reached the ${if (d == "up") "top" else "bottom"} after $n scrolls"
             }
             "until" -> {
@@ -1227,7 +1237,7 @@ class StepExecutor(
                 throw StepFailure("Did not find \"$q\" while scrolling $dir (reached the end)")
             }
             else -> {
-                val moved = scrollOnce(dir, step.amount, step.mode.equals("fast", true), container)
+                val moved = scrollOnce(dir, step.amount, mode == "fast", container, slow = mode == "slow")
                 val fwd = dir == "down" || dir == "right"
                 val streak = ScrollGuard.note(dir, moved, System.currentTimeMillis())
                 if (moved && streak >= 8) return "Scrolled $dir, but that is $streak scrolls in a row. If what you need is not visible yet, STOP scrolling and tell the user, or search for it instead."

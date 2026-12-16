@@ -55,4 +55,29 @@ class FileVoiceTest {
         assertEquals("b.md", FileVoice.keepExtension("a.txt", "b.md", true))
         assertEquals("final", FileVoice.keepExtension("reports", "final", false))
     }
+
+    @Test fun newSheetCommands() {
+        assertEquals(listOf("storage"), ops("how much space is left", true))
+        assertEquals(listOf("storage"), ops("show storage", true))
+        assertEquals(listOf("biggest"), ops("show biggest files", true))
+        assertEquals(listOf("recent"), ops("latest files", true))
+        assertEquals(listOf("duplicates"), ops("find duplicates", true))
+        assertEquals(listOf("emptyfolders"), ops("show empty folders", true))
+        val s = FileVoice.parse("sort by size", true)!!.cmds[0]
+        assertEquals("sort", s.op); assertEquals("size", s.args["by"])
+        assertEquals("true", FileVoice.parse("show hidden files", true)!!.cmds[0].args["on"])
+        val e = FileVoice.parse("edit notes.txt", true)!!.cmds[0]
+        assertEquals("edit", e.op); assertEquals("notes.txt", e.args["path"]); assertTrue(e.soft)
+        assertEquals("info", FileVoice.parse("details of trip photos", true)!!.cmds[0].op)
+    }
+
+    @Test fun shareAsZipAndCreateWithText() {
+        val z = FileVoice.parse("share trip photos as zip on whatsapp", true)!!.cmds[0]
+        assertEquals("sharezip", z.op); assertEquals("trip photos", z.args["path"]); assertEquals("whatsapp", z.args["app"])
+        assertEquals("sharezip", FileVoice.parse("share download folder as a zip file", true)!!.cmds[0].op)
+        assertEquals("share", FileVoice.parse("share report.pdf on gmail", true)!!.cmds[0].op)
+        val c = FileVoice.parse("create notes.txt in documents with text buy milk", true)!!.cmds[0]
+        assertEquals("notes.txt", c.args["name"]); assertEquals("documents", c.args["in"]); assertEquals("buy milk", c.args["text"]); assertEquals("file", c.args["kind"])
+        assertEquals("", FileVoice.parse("create folder photos with videos", true)!!.cmds[0].args["text"])
+    }
 }

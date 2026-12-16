@@ -262,7 +262,7 @@
   },
   {
       "name": "scroll",
-      "description": "Scrolls any list, carousel, WebView or page (auto-falls back to finger swipe). Use index/query to scroll a specific nested container, untilText to scroll until text is visible, mode=top/bottom to jump to the ends, mode=fast for a fling, amount for a partial scroll.",
+      "description": "Scrolls any list, carousel, WebView or page (auto-falls back to finger swipe). Use index/query to scroll a specific nested container, untilText to scroll until text is visible, mode=top/bottom to jump to the ends (hard double fling), mode=fast for a strong long fling, mode=slow for a long gentle controlled drag, amount for a partial scroll.",
       "parameters": {
         "type": "OBJECT",
         "properties": {
@@ -283,11 +283,12 @@
           "mode": {
             "type": "STRING",
             "enum": [
+              "slow",
               "fast",
               "top",
               "bottom"
             ],
-            "description": "Optional speed or jump"
+            "description": "Optional intensity: slow = gentle controlled drag, fast = strong fling, top/bottom = jump to the end"
           },
           "untilText": {
             "type": "STRING",
@@ -345,7 +346,7 @@
   },
   {
     "name": "drag",
-    "description": "Drags a finger between two normalized points (sliders, reordering, custom swipes).",
+    "description": "Drags a finger between two normalized points (sliders, reordering, custom swipes, removing items). y=0 is the TOP and y=1 the BOTTOM, so dragging UP means y2 < y1 and dragging DOWN means y2 > y1. To remove or dismiss an item by dragging it off the screen, set fling=true so the finger lifts while still moving.",
     "parameters": {
       "type": "OBJECT",
       "properties": {
@@ -368,6 +369,10 @@
         "durationMs": {
           "type": "INTEGER",
           "description": "Duration in ms (default 400)"
+        },
+        "fling": {
+          "type": "BOOLEAN",
+          "description": "true = throw the item: constant fast move, lift while moving (remove / dismiss / swipe away). Automatic at a screen edge."
         }
       },
       "required": [

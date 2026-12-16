@@ -56,8 +56,28 @@ object FileTools {
         return "UNCONFIRMED: opened the share screen for ${t.size} file${if (t.size == 1) "" else "s"} (${t.joinToString { it.name }})${if (pkg != null) " in $appName" else ""}. Now pick the person on the screen and tap send, then check the screen."
     }
 
+    /**
+     * Shares files AND folders. A folder, several files, or [forceZip] go out as ONE zip made privately in the app's cache
+     * (nothing is left in the user's folders, and old share zips are cleaned after a day).
+     */
+    fun shareItems(c: Context, fo: FileOps, items: List<File>, forceZip: Boolean, appName: String): String {
+        if (items.isEmpty()) throw StepFailure("FAILED: nothing to share.")
+        val zip = forceZip || items.any { it.isDirectory } || items.size > 20
+        if (!zip) { FileManagerOverlay.close(); return shareFiles(c, items, appName) }
+        val dir = File(c.cacheDir, "share").apply { mkdirs() }
+        val now = System.currentTimeMillis()
+        dir.listFiles()?.filter { now - it.lastModified() > 86_400_000L }?.forEach { it.delete() }
+        val need = items.sumOf { fo.deepSize(it) }
+        if (need > dir.usableSpace - 50L * 1048576) throw StepFailure("FAILED: not enough free space to zip this (${FileOps.human(need)} needed).")
+        val one = items.singleOrNull()
+        val base = if (one == null) "Vani files" else if (one.isFile && one.name.contains('.')) one.name.substringBeforeLast('.') else one.name
+        val z = fo.zipTo(items, File(dir, "$base.zip"), false)
+        FileManagerOverlay.close()
+        return "Zipped ${items.size} item${if (items.size == 1) "" else "s"} into ${z.name} (${FileOps.human(z.length())}). " + shareFiles(c, listOf(z), appName)
+    }
+
     /** Calls that only hand a file to another app: the overlay steps aside instead of showing them. */
-    private val OTHER_APP = setOf("open", "share", "send")
+    private val OTHER_APP = setOf("open", "share", "send", "sharezip", "share_zip")
 
     fun run(c: Context, op: String, a: (String) -> String): String {
         val o = op.lowercase().trim()
@@ -105,8 +125,8 @@ object FileTools {
                 if (f.isFile) FileManagerOverlay.nav(fo.displayPath(d), true, listOf(fo.displayPath(f)))
                 "VERIFIED: showing ${if (f.isFile) fo.displayPath(f) else fo.displayPath(d)}."
             }
-            "info" -> res(path).let { f -> FileManagerOverlay.reveal(fo, f); fo.info(f) }
-            "storage", "space" -> fo.storage()
+            "info" -> res(path).let { f -> FileManagerOverlay.reveal(fo, f); FileManagerOverlay.panel("info", fo.displayPath(f)); fo.info(f) }
+            "storage", "space" -> fo.storage().also { FileManagerOverlay.panel("storage") }
             "biggest", "largest" -> fo.biggest(dir()).also { FileManagerOverlay.results(fo, "Biggest files", fo.biggestFiles(dir())) }
             "recent", "newest", "latest" -> fo.recent(dir()).also { FileManagerOverlay.results(fo, "Newest files", fo.recentFiles(dir())) }
             "find", "search" -> {
@@ -145,18 +165,14 @@ object FileTools {
             "open" -> { val f = target()
                 if (f.isDirectory) return FileManagerOverlay.open(c, "/" + fo.displayPath(f).trimStart('/'))
                 FileManagerOverlay.close(); c.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri(c, f), mime(f)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)); "UNCONFIRMED: asked Android to open ${f.name}." }
-            "share", "send" -> {
-                val t = targets().filter { it.isFile }; if (t.isEmpty()) throw StepFailure("FAILED: no file to share.")
-                FileManagerOverlay.close()
-                val i = (if (t.size == 1) Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, uri(c, t[0])).setType(mime(t[0]))
-                    else Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(t.map { uri(c, it) })).setType("*/*"))
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-                val pkg = APPS[a("app").lowercase().trim()]
-                if (pkg != null) i.setPackage(pkg)
-                c.startActivity(if (pkg != null) i else Intent.createChooser(i, "Share").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                "UNCONFIRMED: opened the share screen for ${t.joinToString { it.name }}${if (pkg != null) " in ${a("app")}" else ""}. Now pick the person on the screen and tap send, then check the screen."
-            }
-            else -> throw StepFailure("files op must be open_manager, close_manager, cd, list, info, storage, biggest, recent, find, read, mkdir, create, write, append, rename, copy, move, delete, trash, restore, empty_trash, undo, zip, unzip, duplicates, delete_duplicates, open or share.")
+            "share", "send" -> shareItems(c, fo, if (bulk) targets() else listOf(target()), false, a("app"))
+            "sharezip", "share_zip" -> shareItems(c, fo, if (bulk) targets() else listOf(target()), true, a("app"))
+            "edit" -> { val f = target()
+                if (!f.isFile) throw StepFailure("FAILED: ${f.name} is a folder. Say a file name to edit.")
+                fo.readEditable(f)   // refuses a binary or very large file right here, with a clear reason
+                FileManagerOverlay.panel("edit", fo.displayPath(f)); "VERIFIED: editing ${f.name} in the file manager. Change the text there and tap Save." }
+            "empty_folders" -> fo.emptyFolders(dir()).also { l -> FileManagerOverlay.results(fo, "${l.size} empty folders", l) }.let { l -> if (l.isEmpty()) "No empty folders in ${fo.displayPath(dir())}." else "${l.size} empty folders: " + l.take(10).joinToString("; ") { fo.displayPath(it) } }
+            else -> throw StepFailure("files op must be open_manager, close_manager, cd, list, info, storage, biggest, recent, find, read, mkdir, create, write, append, rename, copy, move, delete, trash, restore, empty_trash, undo, zip, unzip, duplicates, delete_duplicates, empty_folders, edit, open, share or sharezip.")
         }
     }
 }

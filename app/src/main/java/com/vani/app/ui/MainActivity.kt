@@ -88,6 +88,7 @@ class MainActivity : ComponentActivity() {
                 launch { app.live.chat.collect { bridge.emit("liveChat", com.vani.app.assistant.LiveHistory.chatJson(it)) } }
                 launch { com.vani.app.executor.LiveStatus.text.collect { bridge.emit("liveStatus", kotlinx.serialization.json.JsonPrimitive(it)) } }
             launch { com.vani.app.executor.LiveStatus.mode.collect { bridge.emit("liveMode", kotlinx.serialization.json.JsonPrimitive(it)) } }
+            launch { com.vani.app.executor.LiveStatus.musicFlash.collect { bridge.emit("mflash", kotlinx.serialization.json.JsonPrimitive(it)) } }
             }
         }
         handleIntent(intent)

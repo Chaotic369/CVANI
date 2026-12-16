@@ -2258,6 +2258,11 @@ try{native('liveChat').then(v=>{S.lchat=v||[];renderChat()}).catch(()=>{})}catch
     '.npxb{justify-self:end;width:32px;height:32px;display:grid;place-items:center;background:none!important;padding:0;color:var(--on2);opacity:.55}',
     '.npxb svg.i{width:15px;height:15px;color:currentColor}',
     '.np.capon{margin-top:8px}',
+    '.np::after{content:"";position:absolute;inset:0;border-radius:inherit;background:var(--on,#111827);opacity:0;pointer-events:none}',
+    '.np.flash::after{animation:npflash .7s ease-out}',
+    '@keyframes npflash{0%{opacity:0}22%{opacity:.14}100%{opacity:0}}',
+    '.np .hit{animation:nphit .7s ease-out}',
+    '@keyframes nphit{0%,100%{transform:scale(1)}30%{transform:scale(1.3)}}',
     'html[data-theme=dark] .np,html[data-theme=dark] .np.open{background:#0c0d10;box-shadow:none}',
     'html[data-theme=dark] .npa,html[data-theme=dark] .npv-artbox{background:#14161b;box-shadow:none}',
     'html[data-theme=dark] .npb #npp,html[data-theme=dark] .npr #npp2{background:#181a20;color:#ffffff;box-shadow:none}',
@@ -2344,6 +2349,15 @@ try{native('liveChat').then(v=>{S.lchat=v||[];renderChat()}).catch(()=>{})}catch
     }).catch(()=>{});
   }
   ACT.mPrev=()=>{native('mediaCtl',{c:'prev'}).then(()=>setTimeout(()=>poll(true),450)).catch(fail)};
+  let flashT=0;
+  EV.mflash=k=>{
+    const card=document.querySelector('.np');if(!card||card.hidden)return;
+    card.classList.remove('flash');void card.offsetWidth;card.classList.add('flash');
+    const act={prev:'mPrev',next:'mNext',toggle:'mPlay'}[k];
+    const b=act&&card.querySelector((card.classList.contains('open')?'.npr':'#npb')+' [data-a="'+act+'"]');
+    if(b){b.classList.remove('hit');void b.offsetWidth;b.classList.add('hit')}
+    clearTimeout(flashT);flashT=setTimeout(()=>{card.classList.remove('flash');if(b)b.classList.remove('hit')},760);
+    setTimeout(()=>poll(true),450)};
   ACT.mNext=()=>{native('mediaCtl',{c:'next'}).then(()=>setTimeout(()=>poll(true),450)).catch(fail)};
   ACT.mPlay=()=>{if(media){media.playing=!media.playing;nk=''}upd();native('mediaCtl',{c:'toggle'}).then(()=>setTimeout(()=>poll(false),500)).catch(fail)};
 

@@ -1512,7 +1512,7 @@ Tools: switch_mode(mode), vani_settings(action,key,value), window_manage(action,
                     "create" -> {
                         val parent = a["in"].orEmpty().let { w -> if (w.isBlank()) here() else fo.dirFor(w, false, here()) }
                         val name = a["name"].orEmpty()
-                        if (a["kind"] == "file") { tool("create", "path" to abs(parent), "name" to name, "text" to ""); told = "Created $name." }
+                        if (a["kind"] == "file") { tool("create", "path" to abs(parent), "name" to name, "text" to a["text"].orEmpty()); told = "Created $name." }
                         else { tool("mkdir", "path" to abs(parent), "name" to name); cur = rel(java.io.File(parent, name)) }   // go inside, so the next item is made in it
                     }
                     "rename" -> {
@@ -1542,6 +1542,16 @@ Tools: switch_mode(mode), vani_settings(action,key,value), window_manage(action,
                     "read" -> told = spoken(tool("read", "path" to abs(fileAt(a["path"].orEmpty()))))
                     "list" -> told = spoken(tool("list", "path" to abs(here())))
                     "share" -> { val f = fileAt(a["path"].orEmpty()); told = spoken(tool("share", "path" to abs(f), "app" to a["app"].orEmpty())); return true to "" }
+                    "sharezip" -> { val f = fileAt(a["path"].orEmpty()); told = spoken(tool("sharezip", "path" to abs(f), "app" to a["app"].orEmpty())); return true to "" }
+                    "edit" -> told = spoken(tool("edit", "path" to abs(fileAt(a["path"].orEmpty()))))
+                    "info" -> told = spoken(tool("info", "path" to abs(fileAt(a["path"].orEmpty()))))
+                    "storage" -> told = spoken(tool("storage"))
+                    "biggest" -> told = spoken(tool("biggest", "path" to abs(here())))
+                    "recent" -> told = spoken(tool("recent", "path" to abs(here())))
+                    "duplicates" -> told = spoken(tool("duplicates", "path" to abs(here())))
+                    "emptyfolders" -> told = spoken(tool("empty_folders", "path" to abs(here())))
+                    "sort" -> { FileManagerOverlay.panel("sort", a["by"].orEmpty()); told = "Sorted by ${a["by"]}." }
+                    "hidden" -> { FileManagerOverlay.panel("hidden", a["on"].orEmpty()); told = if (a["on"] == "true") "Showing hidden files." else "Hiding hidden files." }
                 }
             }
             if (parsed.leftover != null) return true to "Done, but I did not understand \"${parsed.leftover}\"."

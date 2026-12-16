@@ -771,6 +771,9 @@ object BlackoutOverlay {
         runWeb("syncTimer(${JSONObject.quote(timerType)},$timerLenMs,$timerFromMs,$timerPausedAtMs,${JSONObject.quote(timerLabel)},$timerDone)")
     }
 
+    /** Flashes the music card (and the pressed control) on the blackout screen after a media command. */
+    fun flashMusic(kind: String) = runWeb("flashMusic(${JSONObject.quote(kind)})")
+
     private fun runWeb(js: String) = runOnMain {
         if (!active || !black) return@runOnMain
         ensureBlackoutWeb()

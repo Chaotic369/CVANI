@@ -16,6 +16,34 @@ import kotlin.math.sin
  * Every slice of every finger starts exactly where the previous slice ended (Android requires that for continued strokes),
  * the first point is the exact start and the last point is the exact end.
  */
+/**
+ * How hard one scroll is. [frac] is how much of the scroll area one swipe covers, [ms] how long the finger takes
+ * (short = a fling, 700+ = a controlled drag that stops where the finger stops) and [flings] how many chained swipes make one scroll
+ * (Android caps a single fling's speed, so a "fast" scroll is two quick ones back to back).
+ */
+object ScrollPower {
+    class Level(val frac: Float, val ms: Long, val flings: Int)
+
+    /** Maps the many ways a person or the model names an intensity to "slow", "fast", "top", "bottom", "until" or null. */
+    fun norm(mode: String?): String? {
+        val m = mode?.trim()?.lowercase()?.removePrefix("to ")?.removePrefix("to_")?.removePrefix("the ")?.trim() ?: return null
+        return when (m) {
+            "slow", "slowly", "gentle", "gently", "soft", "easy" -> "slow"
+            "fast", "quick", "quickly", "fastest", "faster", "hard", "strong" -> "fast"
+            "top", "start", "beginning" -> "top"
+            "bottom", "end" -> "bottom"
+            "" -> null
+            else -> m
+        }
+    }
+
+    fun of(mode: String?, amount: Float?): Level = when (norm(mode)) {
+        "slow" -> Level((amount ?: 0.45f).coerceIn(0.12f, 0.96f), 900L, 1)
+        "fast", "top", "bottom" -> Level((amount ?: 0.94f).coerceIn(0.12f, 0.96f), 90L, 2)
+        else -> if (amount != null) Level(amount.coerceIn(0.12f, 0.96f), 700L, 1) else Level(0.78f, 300L, 1)
+    }
+}
+
 object HumanGesture {
     /** One slice of the gesture: [ms] long, one polyline per finger (the same number of points for every finger). */
     class Frame(val ms: Long, val fingers: List<List<Pair<Float, Float>>>)
@@ -45,6 +73,18 @@ object HumanGesture {
     /** Same for a drag: about 120 ms + 0.3 ms per pixel (500 px = 270 ms), 600 ms at most; explicit slow requests (over 900 ms) are kept. */
     fun dragDurationMs(travelPx: Double, requestedMs: Long): Long =
         if (requestedMs > 900L) requestedMs else min(requestedMs.coerceAtLeast(120L), (120 + 0.3 * travelPx).toLong().coerceIn(120, 600))
+
+    /**
+     * True when a drag travels a good way and ends against a screen edge (within 7%) after starting away from it: that is a THROW
+     * (remove, dismiss, send away, swipe-to-delete), not a placement. A throw must leave the screen at speed: a finger that stops
+     * and holds at the end (or eases to a halt) releases at zero velocity, and the item springs back to where it came from.
+     */
+    fun isThrow(start: Pair<Int, Int>, end: Pair<Int, Int>, w: Int, h: Int): Boolean {
+        if (w <= 0 || h <= 0) return false
+        fun edge(p: Pair<Int, Int>) = p.second <= h * 0.07 || p.second >= h * 0.93 || p.first <= w * 0.07 || p.first >= w * 0.93
+        val travel = hypot((end.first - start.first).toDouble(), (end.second - start.second).toDouble())
+        return edge(end) && !edge(start) && travel >= 0.15 * min(w, h)
+    }
 
     /** A swipe / flick over [distancePx]: 70 ms + 0.2 ms per pixel, so 600 px takes 190 ms (about 3000 px/s), which is what makes a list or a card fly. */
     fun flickMs(distancePx: Double): Long = (70 + 0.2 * distancePx).toLong().coerceIn(70, 260)

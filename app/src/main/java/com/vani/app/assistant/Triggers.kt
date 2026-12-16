@@ -932,21 +932,23 @@ When you finish a task, say so in one short sentence. If the user says stop or g
                 "newName" to "The name the user said", "name" to "Current name; leave empty for the action saved last", required = listOf("newName")),
             decl("repeat_task", "Runs again a task from Recent tasks that was not saved as an action. Empty query = the most recent one.",
                 "query" to "Words from the task goal or the person it was for", "inputs" to "name=value;name2=value2 for any placeholders", "confirmed" to "true only after the user said yes out loud to something irreversible"),
-            decl("drag", "Drags a finger between two points (fractions 0..1) or between fromQuery and toQuery. Set holdMs>0 (e.g. 600) to lift/pick up an item first, dropHoldMs (e.g. 250) to hold before releasing so folders/drop targets lock in, and optional waypoints 'x,y;x,y' for multi-point paths.",
+            decl("drag", "Drags a finger between two points (fractions 0..1) or between fromQuery and toQuery. DIRECTION: y runs from the TOP (0) to the BOTTOM (1) and x from LEFT (0) to RIGHT (1), so dragging UP means y2 is SMALLER than y1 and dragging DOWN means y2 is LARGER (this is the finger's direction, the opposite of scroll: scroll DOWN moves the finger UP). To REMOVE, delete, dismiss or throw away an item by dragging it off the screen or to an edge, set fling=true: the finger lifts while still moving; a drag that stops and holds before lifting lets the item spring back. Set holdMs>0 (e.g. 600) to lift/pick up an item first, dropHoldMs (e.g. 250) to hold before releasing so folders/drop targets lock in, and optional waypoints 'x,y;x,y' for multi-point paths.",
                             "x1" to "Start x, 0 to 1 (optional if fromQuery given)", "y1" to "Start y, 0 to 1 (optional if fromQuery given)",
                             "x2" to "End x, 0 to 1 (optional if toQuery given)", "y2" to "End y, 0 to 1 (optional if toQuery given)",
                             "fromQuery" to "Optional visible text of start element", "toQuery" to "Optional visible text of drop target",
                             "waypoints" to "Optional intermediate normalized points 'x,y;x,y'",
                             "durationMs" to "Length of the move in milliseconds, default 450",
                             "holdMs" to "Press/lift time before moving in ms, 0 for a plain swipe/slider drag",
-                            "dropHoldMs" to "Settle hold at destination before lifting finger in ms (default 220 when holdMs>0, else 0)"),
-                        decl("drag_node", "Drag, lift and drop: picks up numbered element from (holdMs=600 by default; use 0 for sliders/immediate drags) and drops it onto numbered element to OR normalized coordinates toX/toY, holding dropHoldMs before releasing.",
+                            "dropHoldMs" to "Settle hold at destination before lifting finger in ms (default 220 when holdMs>0, else 0)",
+                            "fling" to "true to throw the item: constant fast move, no hold at the end, lift while moving (remove / dismiss / swipe away). Automatic when the end point is at a screen edge and dropHoldMs is not given; false forces a normal placing drag"),
+                        decl("drag_node", "Drag, lift and drop. y=0 is the TOP of the screen and y=1 the BOTTOM, so dragging UP means a SMALLER toY than the element's own y. To remove or dismiss an item, drop it onto an edge with toX/toY (or set fling=true): it is thrown, released while still moving, with no end hold. Picks up numbered element from (holdMs=600 by default; use 0 for sliders/immediate drags) and drops it onto numbered element to OR normalized coordinates toX/toY, holding dropHoldMs before releasing.",
                             "from" to "Number of the element to pick up", "to" to "Number of the element to drop on (optional if toX/toY given)",
                             "toX" to "Destination x 0..1 when dropping onto empty space or a slider position", "toY" to "Destination y 0..1 when dropping onto empty space",
                             "waypoints" to "Optional intermediate normalized points 'x,y;x,y'",
                             "holdMs" to "How long to press/lift before moving, default 600 (0 for immediate drag)",
                             "durationMs" to "Move duration in ms, default 650",
-                            "dropHoldMs" to "Hold at destination before releasing finger in ms, default 250", required = listOf("from")),
+                            "dropHoldMs" to "Hold at destination before releasing finger in ms, default 250",
+                            "fling" to "true to throw the item off (remove / dismiss): fast constant move, no end hold; automatic for a drop on a screen edge when dropHoldMs is not given", required = listOf("from")),
             decl("draw", "Draws on a drawing canvas and checks the result on screenshots (test stroke, undo, offset correction, one retry). Use it instead of drag for any drawing. Select the drawing tool, size and colour first. shapes are strokes drawn back to front; name circles, rectangles, triangles, stars and lines instead of listing their points. If the app has its own shape tool for the form, select that tool and use drag from corner to corner instead. fill taps the already selected fill tool inside a closed outline. Report only what the result says.",
                 "shapes" to "Strokes separated by |, each circle:cx,cy,r (r as a share of screen width), rect:left,top,right,bottom, triangle:x1,y1;x2,y2;x3,y3, star:cx,cy,r[,tips], line:x1,y1;x2,y2 or x,y;x,y;... in screen fractions 0..1, optionally starting '#RRGGBB:'",
                 "color" to "Expected colour #RRGGBB of the selected brush or fill (optional)",
@@ -1010,7 +1012,7 @@ When you finish a task, say so in one short sentence. If the user says stop or g
                 "op" to "find|add|edit|add_number|remove_number|delete|undo|favorite|duplicates|merge|list|open", "name" to "The contact's name as the user said it, or a number, to find an existing contact",
                 "number" to "Phone number (add, add_number, remove_number)", "email" to "Email (add)", "company" to "Company (add)", "note" to "Note (add)",
                 "field" to "For edit: name, number, email, company, note or nickname", "value" to "For edit: the new value. For add_number/remove_number: the number. For favorite: on or off", "label" to "For add_number: mobile, home or work", required = listOf("op")),
-            decl("files", "Phone file manager and file manipulation, done by the phone itself with no screen taps. op: list, info, storage (space used and free), biggest, recent, find, read, mkdir, create (new text file), write, append, rename, copy, move, delete (goes to a trash, can be restored), trash, restore, empty_trash, undo (undo the last change), zip, unzip, duplicates, delete_duplicates, open, share, open_manager (show the file manager sheet), close_manager. Every file task shows itself live in a small file manager sheet that pops up on its own; the user dismisses it by tapping outside it or saying close. Names are matched forgivingly (case, spaces, dashes, a missing extension, one typo), so pass the name as the user said it, and if the result says AMBIGUOUS ask which one. find ranks by best match and shows the results on screen. path may be a folder name like Downloads, DCIM, Camera, Documents, a file name, or a full path; names are looked for first in the folder the sheet is showing, and an empty path means that folder (the storage root when the sheet is closed). op cd shows a folder in the sheet and makes it the current one. A destination folder (to) must already exist: if it does not, mkdir it first, never guess. NEVER launch_app for the file manager or Files: always use this tool. For many files use pattern (like *.apk, or by kind: type:images, type:videos, type:audio, type:pdf, type:docs, type:archives, type:apks), older_days or min_mb instead of one path. Deleted items stay in the trash 30 days, then are removed automatically. If the result says CONFIRM, tell the user and call again with confirmed=true only after they say yes.",
+            decl("files", "Phone file manager and file manipulation, done by the phone itself with no screen taps. op: list, info, storage (space used and free), biggest, recent, find, read, mkdir, create (new text file), write, append, rename, copy, move, delete (goes to a trash, can be restored), trash, restore, empty_trash, undo (undo the last change), zip, unzip, duplicates, delete_duplicates, empty_folders, edit (open a text file in the sheet's editor), open, share (a folder is zipped first), sharezip (share files or a folder as one zip), open_manager (show the file manager sheet), close_manager. Every file task shows itself live in a small file manager sheet that pops up on its own; the user dismisses it by tapping outside it or saying close. Names are matched forgivingly (case, spaces, dashes, a missing extension, one typo), so pass the name as the user said it, and if the result says AMBIGUOUS ask which one. find ranks by best match and shows the results on screen. path may be a folder name like Downloads, DCIM, Camera, Documents, a file name, or a full path; names are looked for first in the folder the sheet is showing, and an empty path means that folder (the storage root when the sheet is closed). op cd shows a folder in the sheet and makes it the current one. A destination folder (to) must already exist: if it does not, mkdir it first, never guess. NEVER launch_app for the file manager or Files: always use this tool. For many files use pattern (like *.apk, or by kind: type:images, type:videos, type:audio, type:pdf, type:docs, type:archives, type:apks), older_days or min_mb instead of one path. Deleted items stay in the trash 30 days, then are removed automatically. If the result says CONFIRM, tell the user and call again with confirmed=true only after they say yes.",
                 "op" to "list|info|storage|biggest|recent|find|read|mkdir|create|write|append|rename|copy|move|delete|trash|restore|empty_trash|undo|zip|unzip|duplicates|delete_duplicates|open|share|open_manager|close_manager",
                 "path" to "File or folder: a place (Downloads, Camera, Documents), a name, or a full path", "to" to "Destination folder for copy, move, unzip", "name" to "New name (rename, mkdir, create, zip) or name to restore",
                 "text" to "Text for create, write, append", "pattern" to "Wildcard such as *.pdf or part of a name, to act on many files", "older_days" to "Only files older than this many days", "min_mb" to "Only files at least this many MB",
@@ -1674,11 +1676,17 @@ When you finish a task, say so in one short sentence. If the user says stop or g
                                     }
                                     val hold = (d("holdMs")?.toLong() ?: 0L).coerceAtLeast(0L)
                                     val dur = d("durationMs")?.toLong() ?: if (hold > 0) 550L else 400L
-                                    val dropHold = d("dropHoldMs")?.toLong() ?: if (hold > 0) 220L else 0L
+                                    // A throw (remove / dismiss / delete by dragging off to an edge) must leave at speed, with no hold at the end.
+                                    val thrown = when (s("fling").lowercase()) {
+                                        "true", "yes", "1" -> true
+                                        "false", "no", "0" -> false
+                                        else -> d("dropHoldMs") == null && com.vani.app.executor.HumanGesture.isThrow(startPt, endPt, w, h)
+                                    }
+                                    val dropHold = if (thrown) 0L else d("dropHoldMs")?.toLong() ?: if (hold > 0) 220L else 0L
                                     mustChange {
-                                        val ok = drv.dragDrop(listOf(startPt) + mids + endPt, holdMs = hold, moveMs = dur, dropHoldMs = dropHold)
+                                        val ok = drv.dragDrop(listOf(startPt) + mids + endPt, holdMs = hold, moveMs = dur, dropHoldMs = dropHold, fling = thrown)
                                         if (!ok) throw StepFailure("The drag was rejected")
-                                        if (hold > 0) "Lifted and dragged" else "Dragged"
+                                        (if (hold > 0) "Lifted and dragged" else "Dragged") + if (thrown) " and let go while still moving (thrown off the edge)" else ""
                                     }
                                 }
                 "draw" -> {
@@ -1885,11 +1893,16 @@ When you finish a task, say so in one short sentence. If the user says stop or g
                                     }
                                     val hold = (d("holdMs")?.toLong() ?: 600L).coerceAtLeast(0L)
                                     val moveMs = d("durationMs")?.toLong() ?: 650L
-                                    val dropHold = (d("dropHoldMs")?.toLong() ?: if (hold > 0) 250L else 0L).coerceAtLeast(0L)
+                                    val thrown = when (s("fling").lowercase()) {
+                                        "true", "yes", "1" -> true
+                                        "false", "no", "0" -> false
+                                        else -> toNo == null && d("dropHoldMs") == null && com.vani.app.executor.HumanGesture.isThrow(fromPt, toPt, w, h)
+                                    }
+                                    val dropHold = if (thrown) 0L else (d("dropHoldMs")?.toLong() ?: if (hold > 0) 250L else 0L).coerceAtLeast(0L)
                                     val targetLabel = if (toNo != null) "#$toNo" else "(%.2f, %.2f)".format(toPt.first.toFloat() / w, toPt.second.toFloat() / h)
                                     desc = "Drag #$fromNo to $targetLabel"
                                     mustChange {
-                                        if (!drv.dragDrop(listOf(fromPt) + mids + toPt, holdMs = hold, moveMs = moveMs, dropHoldMs = dropHold)) {
+                                        if (!drv.dragDrop(listOf(fromPt) + mids + toPt, holdMs = hold, moveMs = moveMs, dropHoldMs = dropHold, fling = thrown)) {
                                             throw StepFailure("The system rejected the drag gesture")
                                         }
                                         "Dragged #$fromNo to $targetLabel. Check the attached screen to verify it landed."

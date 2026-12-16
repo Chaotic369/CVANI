@@ -394,6 +394,14 @@ class OverlayManager(private val ctx: Context) {
         private val tPauseWrap: FrameLayout
         private val tStopIcon: SvgIconView
         private val bg = GradientDrawable()
+        /** The orb pill's real corner radius (px) and fill, so pop-up panels can match it exactly. */
+        var surfRadius = 0; private set
+        var surfColor = Color.BLACK; private set
+        /** The visible pill on screen, without the shadow padding around it. */
+        fun surfaceRect(): android.graphics.Rect {
+            val l = IntArray(2); surface.getLocationOnScreen(l)
+            return android.graphics.Rect(l[0], l[1], l[0] + surface.width, l[1] + surface.height)
+        }
         private val tSweep = object : Drawable() {
             private val dotP = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
             private val headP = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
@@ -556,6 +564,7 @@ class OverlayManager(private val ctx: Context) {
             bg.shape = GradientDrawable.RECTANGLE
             bg.cornerRadius = dp(style.radius.coerceIn(0, 34)).toFloat()
             bg.setColor(Color.argb(a, Color.red(base), Color.green(base), Color.blue(base)))
+            surfRadius = dp(style.radius.coerceIn(0, 34)); surfColor = Color.argb(a, Color.red(base), Color.green(base), Color.blue(base))
             if (style.outline) bg.setStroke(dp(1), ColorUtils.setAlphaComponent(liveAccent, 0x55)) else bg.setStroke(0, Color.TRANSPARENT)
             surface.elevation = if (a > 24 && isLight) dp(10).toFloat() else 0f
             val orbPx = dp(style.orb.coerceIn(44, 100)) * 3 / 4
@@ -831,6 +840,8 @@ class OverlayManager(private val ctx: Context) {
 
     fun canMorph() = canDraw()
     fun hasCard() = card != null
+    /** Corner radius (px) and fill colour of the orb pill, or null when there is no card. */
+    fun cardLook(): Pair<Int, Int>? = card?.let { it.surfRadius to it.surfColor }
 
     /** Puts a panel inside the orb card, or in the middle of the blackout screen. null removes it. */
     /** Pop-ups are their own window, placed directly under the main overlay card. With no card (or blackout) they sit mid-screen. */
@@ -840,13 +851,16 @@ class OverlayManager(private val ctx: Context) {
         if (!BlackoutOverlay.black) card?.visibility = View.VISIBLE
         if (panel == null || !canDraw()) return
         val dm = ctx.resources.displayMetrics
-        val w = if (panel.tag == "compact") dp(220) else if (wide) dm.widthPixels - dp(24) else dp(300)
-        val p = lp(Gravity.TOP or Gravity.START, 0).apply { width = w }
         val c = card
-        if (c != null && !BlackoutOverlay.black && c.height > 0) {
-            val loc = IntArray(2); c.getLocationOnScreen(loc)
-            p.y = loc[1] + c.height - dp(6)
-            p.x = (loc[0] + c.width / 2 - w / 2).coerceIn(dp(12), (dm.widthPixels - w - dp(12)).coerceAtLeast(dp(12)))
+        val r = if (c != null && !BlackoutOverlay.black && c.height > 0) c.surfaceRect() else null
+        val compact = panel.tag == "compact"
+        val w = if (compact) (r?.width() ?: dp(200)).coerceIn(dp(184), dp(240)) else if (wide) dm.widthPixels - dp(24) else dp(300)
+        val p = lp(Gravity.TOP or Gravity.START, 0).apply { width = w }
+        if (r != null) {
+            // Sits directly under the visible pill (not its shadow padding), 6dp apart.
+            p.y = r.bottom + dp(6)
+            p.x = if (compact) r.left.coerceIn(0, (dm.widthPixels - w).coerceAtLeast(0))
+                  else (r.centerX() - w / 2).coerceIn(dp(12), (dm.widthPixels - w - dp(12)).coerceAtLeast(dp(12)))
         } else { p.gravity = Gravity.CENTER; p.y = 0 }
         if (runCatching { wm()?.addView(panel, p) }.isSuccess) floating = panel
     }
@@ -1072,4 +1086,6 @@ class OverlayManager(private val ctx: Context) {
 object LiveStatus {
     val text = kotlinx.coroutines.flow.MutableStateFlow("")
     val mode = kotlinx.coroutines.flow.MutableStateFlow(0)
+    /** "prev", "toggle" or "next": a media command just ran, so the music card should flash. */
+    val musicFlash = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 4)
 }

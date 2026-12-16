@@ -284,6 +284,66 @@ class FileOps(val root: File, val trash: File) {
         return if (t.length > max) t.take(max) + "... (cut; the file is ${human(f.length())})" else t
     }
 
+    // ---------- what the file manager sheet shows ----------
+    /** One row of a folder listing: size and date for files, item count for folders (-1 when not counted, to keep huge listings fast). */
+    class Entry(val name: String, val dir: Boolean, val size: Long, val mod: Long, val count: Int)
+
+    /** Everything in [dir] with its details, in one pass. The trash folder never shows; other dot-files only with [hidden]. */
+    fun listDetailed(dir: File, hidden: Boolean = false): List<Entry> {
+        val all = dir.listFiles() ?: throw FileFailure("FAILED: cannot read ${rel(dir)} (no storage access?).")
+        val shown = all.filter { f -> if (f.name.startsWith(".")) hidden && f.canonicalFile != trashC else true }
+        val countDirs = shown.count { it.isDirectory } <= 300
+        return shown.map { f ->
+            val d = f.isDirectory
+            Entry(f.name, d, if (d) 0L else f.length(), f.lastModified(), if (d && countDirs) (f.list()?.count { n -> hidden || !n.startsWith(".") } ?: 0) else -1)
+        }
+    }
+
+    /** Total bytes under [f] (a file: its own size). Large trees stop at the walk limit and set [truncated]. */
+    fun deepSize(f: File): Long { truncated = false; return sizeOf(f) }
+
+    /** Used / total / free of the storage the files live on. */
+    fun space(): Triple<Long, Long, Long> { val t = rootC.totalSpace; val fr = rootC.usableSpace; return Triple((t - fr).coerceAtLeast(0L), t, fr) }
+
+    /** Bytes per kind of file under the storage ("images", "videos", "audio", "docs", "archives", "apks", "other") plus "trash". Slow: run it off the main thread. */
+    fun breakdown(): Map<String, Long> {
+        truncated = false
+        val out = linkedMapOf("images" to 0L, "videos" to 0L, "audio" to 0L, "docs" to 0L, "archives" to 0L, "apks" to 0L, "other" to 0L)
+        val kinds = listOf("images", "videos", "audio", "docs", "archives", "apks")
+        walk(rootC, 200_000).filter { it.isFile }.forEach { f ->
+            val e = f.extension.lowercase()
+            val k = kinds.firstOrNull { TYPES.getValue(it).contains(e) } ?: "other"
+            out[k] = out.getValue(k) + f.length()
+        }
+        out["trash"] = if (trash.exists()) trash.walkTopDown().filter { it.isFile }.sumOf { it.length() } else 0L
+        return out
+    }
+
+    /** A file the sheet may edit: text only, and small enough for a phone screen. */
+    fun readEditable(f: File, maxBytes: Long = 400_000L): String {
+        if (!f.isFile) throw FileFailure("FAILED: ${rel(f)} is not a file.")
+        if (f.length() > maxBytes) throw FileFailure("FAILED: ${f.name} is ${human(f.length())}, too big to edit here (limit ${human(maxBytes)}).")
+        val bytes = f.readBytes()
+        if (bytes.take(2048).any { it == 0.toByte() }) throw FileFailure("FAILED: ${f.name} is not a text file.")
+        return String(bytes, Charsets.UTF_8)
+    }
+
+    /** Smart search ("invoice type:pdf >2mb older:90d"): words are matched forgivingly, the rest are filters. Newest first when there are no words. */
+    fun find(dir: File, q: SmartQuery, limit: Int = 150): List<File> {
+        truncated = false
+        val base = inside(dir)
+        val now = System.currentTimeMillis()
+        val hits = walk(base).filter { f ->
+            (!q.dirsOnly || f.isDirectory) && (!q.filesOnly || f.isFile) &&
+                (q.exts == null || (f.isFile && f.extension.lowercase() in q.exts)) &&
+                (q.minBytes <= 0L || (f.isFile && f.length() >= q.minBytes)) && (q.maxBytes <= 0L || (f.isFile && f.length() <= q.maxBytes)) &&
+                (q.olderDays <= 0 || f.lastModified() <= now - q.olderDays * 86_400_000L) && (q.newerDays <= 0 || f.lastModified() >= now - q.newerDays * 86_400_000L)
+        }
+        if (q.words.isBlank()) return hits.sortedByDescending { it.lastModified() }.take(limit).toList()
+        return hits.map { it to score(it.name, q.words) }.filter { it.second > 0 }.toList()
+            .sortedWith(compareByDescending<Pair<File, Int>> { it.second }.thenByDescending { it.first.lastModified() }).take(limit).map { it.first }
+    }
+
     // ---------- changing ----------
     private fun remember(desc: String, inverse: () -> String) { undo.addLast(desc to inverse); while (undo.size > 25) undo.removeFirst() }
 
@@ -401,24 +461,39 @@ class FileOps(val root: File, val trash: File) {
     }
 
     // ---------- zip ----------
-    fun zip(items: List<File>, out: File): String {
+    /** Zips [items] into a new file next to [out]'s name (never overwrites). [announce] false = a private zip (for sharing): no live event, no undo entry. */
+    fun zipTo(items: List<File>, out: File, announce: Boolean = true): File {
         val target = uniqueTarget(out.parentFile ?: rootC, out.name)
+        target.parentFile?.mkdirs()
         val seen = HashSet<String>()
-        ZipOutputStream(target.outputStream().buffered()).use { z ->
-            for (it in items) {
-                val base = it.canonicalFile.parentFile
-                val files = if (it.isDirectory) walk(it).filter { f -> f.isFile }.toList() else listOf(it)
-                for (f in files) {
-                    if (f.canonicalFile == target.canonicalFile) continue   // zipping a folder that will hold the zip itself
-                    var name = f.canonicalFile.relativeTo(base).path
-                    if (!seen.add(name)) { var k = 2; while (!seen.add("$k/$name")) k++; name = "$k/$name" }   // two items with the same name
-                    z.putNextEntry(ZipEntry(name)); f.inputStream().use { i -> i.copyTo(z) }; z.closeEntry()
+        try {
+            ZipOutputStream(target.outputStream().buffered()).use { z ->
+                for (it in items) {
+                    val base = it.canonicalFile.parentFile
+                    val files = if (it.isDirectory) walk(it).filter { f -> f.isFile }.toList() else listOf(it)
+                    if (it.isDirectory) {   // empty folders stay in the zip too
+                        val emptyDirs = (sequenceOf(it) + walk(it).filter { d -> d.isDirectory }).filter { d -> d.list().isNullOrEmpty() }
+                        for (d in emptyDirs) { val n = d.canonicalFile.relativeTo(base).path + "/"; if (seen.add(n)) { z.putNextEntry(ZipEntry(n)); z.closeEntry() } }
+                    }
+                    for (f in files) {
+                        if (f.canonicalFile == target.canonicalFile) continue   // zipping a folder that will hold the zip itself
+                        var name = f.canonicalFile.relativeTo(base).path
+                        if (!seen.add(name)) { var k = 2; while (!seen.add("$k/$name")) k++; name = "$k/$name" }   // two items with the same name
+                        z.putNextEntry(ZipEntry(name).also { e -> e.time = f.lastModified() }); f.inputStream().use { i -> i.copyTo(z) }; z.closeEntry()
+                    }
                 }
             }
-        }
+        } catch (t: Throwable) { target.delete(); throw t }
         if (!target.exists() || target.length() == 0L) throw FileFailure("FAILED: the zip was not created.")
-        emit("zip", target)
-        remember("zip ${target.name}") { delete(target, quiet = true); "Removed ${target.name}." }
+        if (announce) {
+            emit("zip", target)
+            remember("zip ${target.name}") { delete(target, quiet = true); "Removed ${target.name}." }
+        }
+        return target
+    }
+
+    fun zip(items: List<File>, out: File): String {
+        val target = zipTo(items, out, true)
         return "VERIFIED: created ${rel(target)} (${human(target.length())})."
     }
 
@@ -453,4 +528,46 @@ class FileOps(val root: File, val trash: File) {
     }
 
     fun displayPath(f: File) = rel(f)
+}
+
+/** A search sentence split into plain words and filters: type:images, ext:pdf, >5mb, <200kb, older:30d, new:7d (or new:today), is:folder, is:file. */
+class SmartQuery(val words: String, val exts: Set<String>?, val minBytes: Long, val maxBytes: Long, val olderDays: Int, val newerDays: Int, val dirsOnly: Boolean, val filesOnly: Boolean) {
+    val hasFilters: Boolean get() = exts != null || minBytes > 0 || maxBytes > 0 || olderDays > 0 || newerDays > 0 || dirsOnly || filesOnly
+
+    companion object {
+        private val SIZE = Regex("^([<>])(\\d+(?:\\.\\d+)?)\\s*(b|kb|k|mb|m|gb|g)?$", RegexOption.IGNORE_CASE)
+        private val AGE = Regex("^(\\d+)\\s*(d|w|m|y)?$", RegexOption.IGNORE_CASE)
+        private fun days(v: String): Int? {
+            if (v.equals("today", true)) return 1
+            if (v.equals("week", true)) return 7
+            if (v.equals("month", true)) return 30
+            val m = AGE.matchEntire(v.trim()) ?: return null
+            val n = m.groupValues[1].toInt()
+            return when (m.groupValues[2].lowercase()) { "w" -> n * 7; "m" -> n * 30; "y" -> n * 365; else -> n }
+        }
+
+        fun parse(text: String): SmartQuery {
+            var exts: Set<String>? = null; var min = 0L; var max = 0L; var older = 0; var newer = 0; var dirs = false; var files = false
+            val words = ArrayList<String>()
+            for (tok in text.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }) {
+                val low = tok.lowercase()
+                val size = SIZE.matchEntire(tok)
+                when {
+                    low.startsWith("type:") -> { val t = FileOps.typeExts(low); if (t != null) exts = t else words.add(tok) }
+                    low.startsWith("ext:") -> { val e = low.removePrefix("ext:").trim('.', ' '); if (e.isNotEmpty()) exts = (exts ?: emptySet()) + e else words.add(tok) }
+                    size != null -> {
+                        val unit = when (size.groupValues[3].lowercase()) { "kb", "k" -> 1024L; "mb", "m" -> 1048576L; "gb", "g" -> 1073741824L; "" -> 1048576L; else -> 1L }
+                        val bytes = (size.groupValues[2].toDouble() * unit).toLong()
+                        if (size.groupValues[1] == ">") min = bytes else max = bytes
+                    }
+                    low.startsWith("older:") && days(low.removePrefix("older:")) != null -> older = days(low.removePrefix("older:"))!!
+                    (low.startsWith("new:") || low.startsWith("newer:")) && days(low.substringAfter(':')) != null -> newer = days(low.substringAfter(':'))!!
+                    low == "is:folder" || low == "is:dir" -> dirs = true
+                    low == "is:file" -> files = true
+                    else -> words.add(tok)
+                }
+            }
+            return SmartQuery(words.joinToString(" "), exts, min, max, older, newer, dirs, files)
+        }
+    }
 }

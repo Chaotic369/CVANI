@@ -1,7 +1,10 @@
 package com.vani.app.executor
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.PixelFormat
+import android.os.FileObserver
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
@@ -15,6 +18,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.ThreadFactory
 import java.util.concurrent.TimeUnit
 
 /**
@@ -39,6 +44,51 @@ object FileManagerOverlay {
     @Volatile private var holdUntil = 0L
 
     val isOpen: Boolean get() = web != null
+
+    // Heavy or slow work (copy, zip, scans, searches) never runs on the page's thread: reads and writes have their own background threads,
+    // and the page gets the answer through fm.done(id, json). Writes run one at a time, in the order they were asked.
+    private fun daemon(name: String) = ThreadFactory { r -> Thread(r, name).also { it.isDaemon = true } }
+    private val reader by lazy { Executors.newCachedThreadPool(daemon("fm-read")) }
+    private val writer by lazy { Executors.newSingleThreadExecutor(daemon("fm-write")) }
+
+    // Live watching: the page says which folders it shows; changes made by ANY app in them are pushed back as "ext" events.
+    private val watchers = HashMap<String, FileObserver>()
+    private val pendingExt = HashMap<String, LinkedHashSet<String>>()
+    private var extScheduled = false
+    private const val WATCH_MASK = FileObserver.CREATE or FileObserver.DELETE or FileObserver.MOVED_FROM or FileObserver.MOVED_TO or FileObserver.CLOSE_WRITE
+
+    private fun setWatch(c: Context, rels: List<String>) {
+        if (web == null) return
+        val want = rels.map(::norm).distinct().take(12).toSet()
+        watchers.keys.filter { it !in want }.forEach { k -> watchers.remove(k)?.stopWatching() }
+        val fo = FileTools.opsOrNull(c) ?: return
+        for (rel in want) {
+            if (rel in watchers) continue
+            val dir = runCatching { fo.at(rel) }.getOrNull()?.takeIf { it.isDirectory } ?: continue
+            @Suppress("DEPRECATION")
+            val o = object : FileObserver(dir.path, WATCH_MASK) {
+                override fun onEvent(event: Int, path: String?) { if (path != null) main.post { noteExt(rel, path) } }
+            }
+            o.startWatching(); watchers[rel] = o
+        }
+    }
+
+    private fun noteExt(rel: String, name: String) {
+        if (web == null) return
+        pendingExt.getOrPut(rel) { LinkedHashSet() }.add(name)
+        if (!extScheduled) { extScheduled = true; main.postDelayed({ flushExt() }, 220L) }
+    }
+
+    private fun flushExt() {
+        extScheduled = false
+        val snap = HashMap(pendingExt); pendingExt.clear()
+        snap.forEach { (dir, names) -> ev("ext", JSONObject().put("dir", dir).put("names", JSONArray(names.take(60)))) }
+    }
+
+    private fun stopWatching() { watchers.values.forEach { runCatching { it.stopWatching() } }; watchers.clear(); pendingExt.clear() }
+
+    /** Asks the page to open a panel: storage, sort (arg = name/date/size/type), hidden (arg = true/false), edit / info (arg = path). */
+    fun panel(kind: String, arg: String = "") { if (isOpen) ev("panel", JSONObject().put("kind", kind).put("arg", if (kind == "edit" || kind == "info") norm(arg) else arg)) }
 
     /** The folder voice and tools should treat as "here": the sheet's folder while it is open, the storage root otherwise. */
     fun baseFor(fo: FileOps): File {
@@ -72,6 +122,7 @@ object FileManagerOverlay {
         quietUntil = System.currentTimeMillis() + 12_000L
         val m = wm
         web = null; ready = false; queue.clear(); busy = 0; cwd = ""
+        stopWatching()
         runCatching { v.evaluateJavascript("fm.bye()", null) }
         main.postDelayed({ runCatching { m?.removeView(v) }; runCatching { v.destroy() } }, 190L)
     }
@@ -169,25 +220,41 @@ object FileManagerOverlay {
     // ---------- what the page can ask the phone ----------
     private class Bridge(private val c: Context) {
         private fun fo() = FileTools.ops(c)
-        private fun err(e: Throwable) = JSONObject().put("ok", false).put("msg", (e.message ?: "Failed").removePrefix("FAILED: ").take(140)).toString()
-        private fun ok(msg: String) = JSONObject().put("ok", true).put("msg", msg.removePrefix("VERIFIED: ")).toString()
+        private fun msgOf(e: Throwable) = (e.message ?: "Failed").removePrefix("FAILED: ").replace(Regex("\\. Ask the user.*$"), ".").take(160)
+        private fun err(e: Throwable) = JSONObject().put("ok", false).put("msg", msgOf(e)).toString()
+        private fun ok(msg: String, vararg more: Pair<String, Any>): String {
+            val o = JSONObject().put("ok", true).put("msg", msg.removePrefix("VERIFIED: "))
+            more.forEach { (k, v) -> o.put(k, v) }
+            return o.toString()
+        }
+        private fun item(f: FileOps, x: File) = JSONObject().put("p", norm(f.displayPath(x))).put("d", if (x.isDirectory) 1 else 0).put("s", if (x.isFile) x.length() else 0L).put("m", x.lastModified())
 
         @JavascriptInterface fun ready() = pageReady(c)
         @JavascriptInterface fun close() = FileManagerOverlay.close()
         /** The page tells the phone which folder it is showing (after the user taps into one by hand, or a voice "go to"). */
         @JavascriptInterface fun here(p: String) { if (System.currentTimeMillis() >= holdUntil) cwd = norm(p) }
+        /** The folders on screen right now (the open one and any expanded ones): the phone watches them and reports changes by any app. */
+        @JavascriptInterface fun watch(json: String) {
+            val l = runCatching { val a = JSONArray(json); (0 until a.length()).map { a.getString(it) } }.getOrDefault(emptyList())
+            main.post { setWatch(c, l) }
+        }
+        @JavascriptInterface fun getp(k: String): String = c.getSharedPreferences("vani_fm", Context.MODE_PRIVATE).getString(k, "") ?: ""
+        @JavascriptInterface fun setp(k: String, v: String) { c.getSharedPreferences("vani_fm", Context.MODE_PRIVATE).edit().putString(k, v).apply() }
+        @JavascriptInterface fun copyText(t: String) { main.post { runCatching { c.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("path", t)) } } }
 
-        @JavascriptInterface fun ls(rel: String): String = runCatching {
+        /** A folder with size, date and item count for every row, in one call. Hidden (dot) items only when asked. */
+        @JavascriptInterface fun lsx(rel: String, hidden: Boolean): String = runCatching {
             val a = JSONArray()
-            fo().at(rel).listFiles()?.filter { !it.name.startsWith(".") }?.forEach { a.put(JSONObject().put("n", it.name).put("d", if (it.isDirectory) 1 else 0)) }
+            val f = fo()
+            f.listDetailed(f.at(rel), hidden).forEach { e -> a.put(JSONObject().put("n", e.name).put("d", if (e.dir) 1 else 0).put("s", e.size).put("m", e.mod).put("c", e.count)) }
             a.toString()
         }.getOrDefault("[]")
 
-        @JavascriptInterface fun search(rel: String, q: String): String = runCatching {
-            val f = fo(); val a = JSONArray()
-            f.search(f.at(rel), q, limit = 150).forEach { a.put(JSONObject().put("p", norm(f.displayPath(it))).put("d", if (it.isDirectory) 1 else 0)) }
-            a.toString()
-        }.getOrDefault("[]")
+        /** Used / total / free storage: instant. The per-kind breakdown comes from req("scan"). */
+        @JavascriptInterface fun space(): String = runCatching {
+            val (u, t, fr) = fo().space()
+            JSONObject().put("u", u).put("t", t).put("f", fr).toString()
+        }.getOrDefault("{}")
 
         /** A path typed in the address bar. Uses the same forgiving matching as voice ("downloads/trip photoz"). */
         @JavascriptInterface fun goto(text: String): String = runCatching {
@@ -201,33 +268,113 @@ object FileManagerOverlay {
             FileTools.run(c, "open") { k -> if (k == "path") rel else "" }; "1"
         }.getOrElse { err(it) }
 
-        @JavascriptInterface fun act(json: String): String = runCatching {
-            val o = JSONObject(json); val f = fo()
-            fun paths() = (0 until (o.optJSONArray("paths")?.length() ?: 0)).map { o.getJSONArray("paths").getString(it) }
-            when (o.getString("op")) {
-                "new" -> {
-                    var cur = f.at(o.optString("dir"))
-                    val parts = o.getString("path").split('/').map { it.trim() }.filter { it.isNotEmpty() }
-                    val isFile = !o.getString("path").trim().endsWith("/") && Regex("\\.[^.\\s]+$").containsMatchIn(parts.last())
-                    parts.forEachIndexed { i, part ->
-                        if (i == parts.lastIndex && isFile) { val t = f.uniqueTarget(cur, part); f.write(t, "", false) }
-                        else { f.mkdir(cur, part); cur = File(cur, part) }
+        /**
+         * Everything that can take time. The answer arrives as fm.done(id, json).
+         * kind: act (change files, one at a time in order), save (a text file), find, smart, size, read, detail, scan.
+         */
+        @JavascriptInterface fun req(id: Int, kind: String, a: String, b: String) {
+            val pool = if (kind == "act" || kind == "save") writer else reader
+            pool.execute {
+                val out = runCatching { handle(kind, a, b) }.getOrElse { err(it) }
+                val lit = JSONObject.quote(out).replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
+                main.post { web?.evaluateJavascript("fm.done($id,$lit)", null) }
+            }
+        }
+
+        private fun handle(kind: String, a: String, b: String): String {
+            val f = fo()
+            return when (kind) {
+                "act" -> doAct(f, a)
+                "find" -> {
+                    val q = SmartQuery.parse(b)
+                    val l = f.find(f.at(a), q, 150)
+                    val arr = JSONArray(); l.forEach { arr.put(item(f, it)) }
+                    ok("${l.size} found", "items" to arr, "trunc" to f.truncated)
+                }
+                "smart" -> {
+                    val base = f.at(a); f.truncated = false
+                    val groups = ArrayList<List<File>>()
+                    val list: List<File> = when (b) {
+                        "recent" -> f.recentFiles(base, 60)
+                        "large" -> f.biggestFiles(base, 60)
+                        "duplicates" -> { groups.addAll(f.duplicates(base)); groups.flatten() }
+                        "empty" -> f.emptyFolders(base)
+                        else -> f.select(base, "type:$b").sortedByDescending { it.lastModified() }.take(200)
                     }
-                    ok("Created ${parts.joinToString("/")}")
+                    val arr = JSONArray()
+                    if (groups.isNotEmpty()) groups.forEachIndexed { gi, g -> g.forEach { x -> arr.put(item(f, x).put("g", gi)) } }
+                    else list.forEach { arr.put(item(f, it)) }
+                    ok("${list.size}", "items" to arr, "trunc" to f.truncated, "wasted" to groups.sumOf { g -> g.drop(1).sumOf { x -> x.length() } })
+                }
+                "size" -> { val x = f.at(a); ok("size", "size" to f.deepSize(x), "trunc" to f.truncated) }
+                "read" -> { val x = f.at(a); val t = f.readEditable(x); ok("read", "text" to t, "size" to x.length(), "mod" to x.lastModified()) }
+                "detail" -> {
+                    val x = f.at(a)
+                    ok("detail", "name" to (if (x == f.at("")) "Phone" else x.name), "path" to norm(f.displayPath(x)), "dir" to x.isDirectory, "size" to (if (x.isFile) x.length() else 0L),
+                        "mod" to x.lastModified(), "count" to (if (x.isDirectory) (x.list()?.size ?: 0) else -1), "mime" to (if (x.isFile) FileTools.mime(x) else "folder"))
+                }
+                "scan" -> {
+                    val m = f.breakdown(); val o = JSONObject(); m.forEach { (k, v) -> o.put(k, v) }
+                    ok("scan", "cats" to o, "trunc" to f.truncated)
+                }
+                "save" -> {
+                    val o = JSONObject(a); val x = f.at(o.getString("p"))
+                    if (!o.optBoolean("force") && x.exists() && o.optLong("mod") > 0 && x.lastModified() != o.optLong("mod"))
+                        return JSONObject().put("ok", false).put("conflict", true).put("msg", "${x.name} was changed by another app since you opened it.").toString()
+                    val r = f.write(x, b, false)
+                    ok(r, "mod" to x.lastModified(), "size" to x.length())
+                }
+                else -> throw FileFailure("FAILED: unknown request.")
+            }
+        }
+
+        private fun doAct(f: FileOps, json: String): String {
+            val o = JSONObject(json)
+            fun paths() = (0 until (o.optJSONArray("paths")?.length() ?: 0)).map { o.getJSONArray("paths").getString(it) }
+            fun items() = paths().map { f.at(it) }.also { if (it.isEmpty()) throw FileFailure("FAILED: nothing selected.") }
+            fun destDir(): File = f.at(o.optString("to")).also { if (!it.isDirectory) throw FileFailure("FAILED: the destination must be an existing folder.") }
+            fun ensureDir(d: File): File {
+                if (d.isDirectory) return d
+                if (d.exists()) throw FileFailure("FAILED: ${d.name} is a file, not a folder.")
+                val parent = ensureDir(d.parentFile ?: f.at(""))
+                f.mkdir(parent, d.name)
+                return d
+            }
+            return when (o.getString("op")) {
+                "new" -> {
+                    // Anywhere: the location is made too if it does not exist yet. kind decides file or folder; without it a name with an extension is a file.
+                    var cur = ensureDir(f.at(o.optString("dir")))
+                    val raw = o.getString("path").trim()
+                    val parts = raw.split('/').map { it.trim() }.filter { it.isNotEmpty() }
+                    if (parts.isEmpty()) throw FileFailure("FAILED: give a name.")
+                    val kind = o.optString("kind")
+                    val isFile = when (kind) { "file" -> true; "folder" -> false; else -> !raw.endsWith("/") && Regex("\\.[^.\\s]+$").containsMatchIn(parts.last()) }
+                    var made: File = cur
+                    parts.forEachIndexed { i, part ->
+                        if (i == parts.lastIndex && isFile) { val t = f.uniqueTarget(cur, part); f.write(t, o.optString("text"), false); made = t }
+                        else { f.mkdir(cur, part); cur = File(cur, part); made = cur }
+                    }
+                    ok("Created ${parts.joinToString("/")}", "p" to norm(f.displayPath(made)), "file" to isFile)
                 }
                 "rename" -> ok(f.rename(f.at(o.getString("path")), o.getString("name")))
-                "delete" -> { val n = paths().map { f.at(it) }.onEach { f.delete(it) }.size; ok("Deleted $n")  }
-                "copy" -> { val to = f.at(o.optString("to")); paths().forEach { f.copy(f.at(it), to) }; ok("Copied") }
-                "move" -> { val to = f.at(o.optString("to")); paths().forEach { f.move(f.at(it), to) }; ok("Moved") }
+                "delete" -> { val l = items(); l.forEach { f.delete(it) }; ok("Deleted ${l.size}") }
+                "copy" -> { val to = destDir(); items().forEach { f.copy(it, to) }; ok("Copied") }
+                "move" -> { val to = destDir(); items().forEach { f.move(it, to) }; ok("Moved") }
                 "undo" -> { repeat(o.optInt("n", 1)) { f.undoLast() }; ok("Undone") }
-                "share" -> {
-                    // folders are zipped first (the zip shows up in the sheet), then everything goes to the share screen
-                    val items = paths().map { f.at(it) }
-                    val files = items.flatMap { if (it.isDirectory) { val z = f.uniqueTarget(it.parentFile ?: it, it.name + ".zip"); f.zip(listOf(it), z); listOf(z) } else listOf(it) }
-                    FileManagerOverlay.close(); FileTools.shareFiles(c, files, ""); ok("Share screen opened")
+                "zip" -> {
+                    val l = items()
+                    val name = o.optString("name").ifBlank { (if (l.size == 1) (if (l[0].isFile) l[0].nameWithoutExtension else l[0].name) else "archive") + ".zip" }
+                    ok(f.zip(l, File(l[0].parentFile ?: f.at(""), name)))
                 }
+                "unzip" -> {
+                    val z = f.at(o.getString("path"))
+                    if (!z.isFile) throw FileFailure("FAILED: ${z.name} is not a file.")
+                    ok(f.unzip(z, if (o.optString("to").isBlank()) z.parentFile ?: f.at("") else destDir()))
+                }
+                "share" -> ok(FileTools.shareItems(c, f, items(), false, ""))
+                "sharezip" -> ok(FileTools.shareItems(c, f, items(), true, ""))
                 else -> throw FileFailure("FAILED: unknown action.")
             }
-        }.getOrElse { err(it) }
+        }
     }
 }

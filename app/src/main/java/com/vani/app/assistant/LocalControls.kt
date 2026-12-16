@@ -1,5 +1,7 @@
 package com.vani.app.assistant
 
+import com.vani.app.executor.ScrollPower
+
 /**
  * Fast, AI-free phone controls (English and a little Hinglish). Input is already normalised:
  * lowercase, punctuation removed, single spaces, leading "please / vani ..." stripped.
@@ -69,7 +71,11 @@ object LocalControls {
     private val rx11 = Regex("""^(copy|cut|paste)(?: this| it| that| text)?$""")
     private val rx12 = Regex("""^select all$""")
     private val rx13 = Regex("""^scroll (up|down|left|right)$""")
-    private val rx14 = Regex("""^scroll (?:to )?(?:the )?(top|bottom)$""")
+    private val POW = "slow|slowly|gently|fast|faster|fastest|quick|quickly|hard"
+    private val rx14 = Regex("""^(?:($POW) )?scroll (?:($POW) )?(?:all the way )?(?:to )?(?:the )?(top|bottom)(?: ($POW))?$""")
+    private val rxScrollPow = Regex("""^(?:($POW) )?scroll (?:($POW) )?(up|down|left|right)(?: ($POW))?$""")
+    private val rxBottom = Regex("""^(?:go to |jump to )(?:the )?(?:bottom|end)$""")
+    private fun powerOf(vararg g: String): String? = g.firstOrNull { it.isNotEmpty() }?.let { if (ScrollPower.norm(it) == "slow") "slow" else "fast" }
     private val rx15 = Regex("""^(?:set )?(?:(media|music|ring|ringer|alarm|notification|call) )?volume(?: to| at)? (up|down|max|maximum|full|min|minimum|mute|\d{1,3})(?: percent)?$""")
     private val rx16 = Regex("""^(increase|raise|turn up|decrease|lower|reduce|turn down)(?: the)?(?: (media|music|ring|ringer|alarm|notification|call))? volume$""")
     private val rx17 = Regex("""^(?:louder|volume badhao|awaaz badhao|volume up kar(?:o)?|volume increase)$""")
@@ -243,7 +249,19 @@ object LocalControls {
         rx11.find(c)?.let { return LocalIntent.Control("clipboard", mapOf("action" to it.groupValues[1]), "Done.") }
         if (rx12.matches(c)) return LocalIntent.Control("select_text", mapOf("op" to "all"), "Selected.")
         rx13.find(c)?.let { return LocalIntent.Control("scroll", mapOf("direction" to it.groupValues[1]), "") }
-        rx14.find(c)?.let { return LocalIntent.Control("scroll", mapOf("direction" to if (it.groupValues[1] == "top") "up" else "down", "mode" to it.groupValues[1]), "") }
+        rxScrollPow.find(c)?.let { m ->
+            val args = mutableMapOf("direction" to m.groupValues[3])
+            powerOf(m.groupValues[1], m.groupValues[2], m.groupValues[4])?.let { args["mode"] = it }
+            return LocalIntent.Control("scroll", args, "")
+        }
+        rx14.find(c)?.let { m ->
+            val end = m.groupValues[3]
+            // "to the top / bottom" is always a hard double fling; "slowly" keeps a gentle drag all the way.
+            val mode = if (powerOf(m.groupValues[1], m.groupValues[2], m.groupValues[4]) == "slow") "slow" else end
+            val args = mutableMapOf("direction" to if (end == "top") "up" else "down", "mode" to mode)
+            return LocalIntent.Control("scroll", args, "")
+        }
+        if (rxBottom.matches(c)) return LocalIntent.Control("scroll", mapOf("direction" to "down", "mode" to "bottom"), "")
 
         // ---- volume, mute, ringer, media
         rx15.find(c)?.let { m ->
@@ -327,7 +345,7 @@ object LocalControls {
 
         // ---- gestures
         rxSwipe.find(c)?.let { m ->
-            val (x1, y1, x2, y2) = when (m.groupValues[1]) { "left" -> listOf(0.8, 0.5, 0.2, 0.5); "right" -> listOf(0.2, 0.5, 0.8, 0.5); "up" -> listOf(0.5, 0.75, 0.5, 0.25); else -> listOf(0.5, 0.3, 0.5, 0.75) }
+            val (x1, y1, x2, y2) = when (m.groupValues[1]) { "left" -> listOf(0.88, 0.5, 0.12, 0.5); "right" -> listOf(0.12, 0.5, 0.88, 0.5); "up" -> listOf(0.5, 0.80, 0.5, 0.18); else -> listOf(0.5, 0.22, 0.5, 0.80) }
             return LocalIntent.Control("drag", mapOf("x1" to "$x1", "y1" to "$y1", "x2" to "$x2", "y2" to "$y2", "durationMs" to "250"), "")
         }
         if (rxRefresh.matches(c)) return LocalIntent.Control("drag", mapOf("x1" to "0.5", "y1" to "0.3", "x2" to "0.5", "y2" to "0.8", "durationMs" to "450"), "Refreshing.")
